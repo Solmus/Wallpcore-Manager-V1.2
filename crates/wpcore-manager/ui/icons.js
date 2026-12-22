@@ -1,0 +1,173 @@
+/* Wallpcore Manager V1.2 — ícones minimalistas (traço 1.85, estilo Livecore).
+   Uso: Icons.svg('folder') -> string SVG; Icons.pick list for the icon picker. */
+(function () {
+  'use strict';
+  const P = {
+    // Navegação / painéis
+    'panel-left': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+    'panel-right': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+    'menu': '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    'chevron-down': '<path d="M6 9l6 6 6-6"/>',
+    'chevron-right': '<path d="M9 6l6 6-6 6"/>',
+    'chevron-left': '<path d="M15 6l-6 6 6 6"/>',
+    'chevron-up': '<path d="M6 15l6-6 6 6"/>',
+    'arrow-up': '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    'arrow-right': '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    'close': '<path d="M6 6l12 12M18 6L6 18"/>',
+    'plus': '<path d="M12 5v14M5 12h14"/>',
+    'minus': '<path d="M5 12h14"/>',
+    'check': '<path d="M5 12l5 5 9-10"/>',
+    'more': '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+    'dot': '<circle cx="12" cy="12" r="3"/>',
+
+    // Arquivos / ações
+    'file': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+    'folder': '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    'folder-open': '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1H6l-3 9z"/><path d="M3 19l3-9h15l-3 9z"/>',
+    'refresh': '<path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/>',
+    'exit': '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4M19 12H9"/>',
+    'copy': '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    'cut': '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 8l12 10M8 16L20 6"/>',
+    'paste': '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 12h6M9 16h4"/>',
+    'duplicate': '<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/><path d="M13.5 11v5M11 13.5h5"/>',
+    'trash': '<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M10 11v6M14 11v6"/>',
+    'delete': '<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M10 11l4 4M14 11l-4 4"/>',
+    'backup': '<path d="M12 3l9 5v8l-9 5-9-5V8z"/><path d="M12 12v9M3 8l9 4 9-4"/>',
+    'export': '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+    'import': '<path d="M12 4v11M8 11l4 4 4-4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+    'rename': '<path d="M4 20h4l10-10-4-4L4 16z"/><path d="M13 8l3 3"/>',
+    'open': '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>',
+    'extract': '<path d="M12 3v10M8 9l4 4 4-4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+    'hash': '<path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16"/>',
+    'fullscreen-exit': '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+    'logo': '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M10 13l2-2 2 2"/>',
+    'move': '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
+
+    // Tipos de mídia
+    'image': '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/>',
+    'video': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/>',
+    'audio': '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+    'document': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6M9 9h2"/>',
+    'app': '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+    'archive': '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
+    'extract': '<path d="M12 4v10M8 10l4 4 4-4"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/>',
+    'star': '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+
+    // Locais / armazenamento
+    'home': '<path d="M3 11l9-7 9 7v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
+    'desktop': '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    'download': '<path d="M12 4v11M8 11l4 4 4-4"/><path d="M4 19h16"/>',
+    'disk': '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3.5"/><path d="M7 12h.01M17 12h.01"/>',
+    'hdd': '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 15h.01M11 15h.01M15 15h.01M7 9h10"/>',
+    'ssd': '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/><circle cx="16" cy="17" r=".8"/>',
+    'nvme': '<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 10v4M9 10v4M12 10v4M15 10v4M18 10v4"/>',
+    'usb': '<path d="M12 21V5M12 5l-3 3M12 5l3 3"/><circle cx="12" cy="3" r="1.6"/><path d="M6 13l6-3 6 3"/><rect x="4" y="13" width="4" height="4" rx="1"/><circle cx="20" cy="15" r="2"/>',
+    'sdcard': '<path d="M7 3h7l4 4v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M10 7v3M13 7v3M16 7v3"/>',
+    'phone': '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
+    'monitor': '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+    'workspace': '<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>',
+    'all-monitors': '<rect x="2" y="5" width="13" height="10" rx="2"/><rect x="9" y="9" width="13" height="10" rx="2"/>',
+
+    // Rede / nuvem
+    'network': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    'peers': '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-4M8.3 13l7.4 4"/>',
+    'ftp': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>',
+    'smb': '<path d="M4 9l4-4 4 4"/><path d="M8 5v14"/><path d="M13 15l4 4 4-4"/><path d="M17 19V5"/>',
+    'webdav': '<circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c-3 3-3 15 0 18M12 3c3 3 3 15 0 18"/>',
+    'server': '<rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h5M12 17.5h5"/>',
+    'cloud': '<path d="M7 18a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18z"/>',
+    'gdrive': '<path d="M9 3h6l6 10.5-3 5.5H6l-3-5.5z"/><path d="M9 3l6 10.5M15 3L9 13.5M3 13.5h12l-3 5.5"/>',
+    'onedrive': '<path d="M7 18a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16.8 9 3.8 3.8 0 0 1 17 18z"/>',
+    'dropbox': '<path d="M12 3l5 3.2-5 3.2-5-3.2zM7 9.4l5 3.2 5-3.2M12 12.6l5 3.2-5 3.2-5-3.2M17 15.8v3.2M7 15.8v3.2"/>',
+    'key': '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>',
+    'lock': '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    'wifi': '<path d="M3 9a14 14 0 0 1 18 0M6 12.5a9 9 0 0 1 12 0M9 16a4.5 4.5 0 0 1 6 0"/><circle cx="12" cy="19" r="1"/>',
+    'sync': '<path d="M4 12a8 8 0 0 1 13.6-5.7L20 8M20 4v4h-4M20 12a8 8 0 0 1-13.6 5.7L4 16M4 20v-4h4"/>',
+
+    // Ações / controles
+    'play': '<path d="M7 4.5l12 7.5-12 7.5z"/>',
+    'pause': '<path d="M8 5v14M16 5v14"/>',
+    'stop': '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+    'volume': '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
+    'mute': '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9l5 6M21 9l-5 6"/>',
+    'speed': '<path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 14l4-5"/><circle cx="12" cy="15" r="1.2"/>',
+    'fullscreen': '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    'fullscreen-exit': '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+    'camera': '<path d="M4 8h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="4"/>',
+    'convert': '<path d="M4 8h14M14 4l4 4-4 4"/><path d="M20 16H6M10 12l-4 4 4 4"/>',
+    'sliders': '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    'zoom-in': '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M11 8v6M8 11h6"/>',
+    'zoom-out': '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M8 11h6"/>',
+    'scale': '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+    'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    'moon': '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
+    'sort': '<path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/>',
+    'search': '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+    'grid': '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+    'list': '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+    'both': '<rect x="3" y="4" width="8" height="7" rx="1.5"/><path d="M14 6.5h7M14 10h5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><path d="M14 15.5h7M14 19h5"/>',
+    'text': '<path d="M5 6h14M12 6v13M8.5 19h7"/>',
+    'settings': '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
+    'battery': '<rect x="3" y="8" width="16" height="9" rx="2"/><path d="M21 11v3M6 11v3M9 11v3"/>',
+    'keyboard': '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    'help': '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2 1-1.2 2"/><circle cx="12" cy="17" r=".7"/>',
+    'info': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    'share': '<circle cx="6" cy="12" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8 11l8-4M8 13l8 4"/>',
+    'mail': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 7l8 6 8-6"/>',
+    'bluetooth': '<path d="M7 7l10 10-5 4V3l5 4L7 17"/>',
+    'template': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/>',
+    'edit': '<path d="M4 20h4l10-10-4-4L4 16z"/><path d="M13 8l3 3"/>',
+    'gpu': '<rect x="2" y="6" width="18" height="12" rx="2"/><circle cx="9" cy="12" r="3"/><path d="M15 10h3M15 14h3M20 9v6M5 18v2"/>',
+    'cpu': '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+    'eye': '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    'eye-off': '<path d="M3 3l18 18M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 4.1M6.5 6.9A17 17 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 4.2-.9"/>',
+    'hash': '<path d="M5 9h14M5 15h14M10 3L8 21M16 3l-2 18"/>',
+    'clock': '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    'wave': '<path d="M3 12h2l2-6 3 12 3-9 2 5 2-2h4"/>',
+    'filter': '<path d="M4 5h16l-6 7v6l-4 2v-8z"/>',
+    'link': '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    'send': '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>',
+    'drive': '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+    'history': '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
+    'arrow-left': '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+    'arrow-down': '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    'folder-eye': '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v4.5"/><path d="M3 9v8a2 2 0 0 0 2 2h7"/><path d="M14 17.5s1.8-3 4.8-3 4.8 3 4.8 3-1.8 3-4.8 3-4.8-3-4.8-3z"/><circle cx="18.8" cy="17.5" r="1.2"/>',
+    'folder-out': '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h8M15 10l3 3-3 3"/>',
+    'palette': '<path d="M12 3a9 9 0 0 0 0 18h1.5a2 2 0 0 0 1.5-3.2 1.6 1.6 0 0 1 1.3-2.6H19a2 2 0 0 0 2-2.1A9 9 0 0 0 12 3z"/><circle cx="7.7" cy="11.2" r="1"/><circle cx="10.2" cy="7.5" r="1"/><circle cx="14.2" cy="7.3" r="1"/><circle cx="17" cy="10.3" r="1"/>',
+    'terminal': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/>',
+    'file-text': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 12h6M9 15h6M9 18h4"/>',
+    'file-code': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10.5 12.5L8.5 14.5l2 2M13.5 12.5l2 2-2 2"/>',
+    'file-json': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 12.5c-.9 0-.9.7-.9 1.4s-.3 1.3-.9 1.3c.6 0 .9.7.9 1.4s0 1.4.9 1.4M14 12.5c.9 0 .9.7.9 1.4s.3 1.3.9 1.3c-.6 0-.9.7-.9 1.4s0 1.4-.9 1.4"/>',
+    'file-pdf': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 17v-4h1.1a1.1 1.1 0 0 1 0 2.2H8.5M12.3 13v4h1a1.6 1.6 0 0 0 0-4zM17 17v-4h2M17 15h1.5"/>',
+    'file-sheet': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 16h8M11 13v5"/>',
+    'file-slides': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><rect x="8" y="12" width="8" height="5" rx="1"/><path d="M10.5 13.5l2.5 1-2.5 1z"/>',
+    'file-shell': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 13l2 2-2 2M12.5 17h3"/>',
+    'file-config': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><circle cx="12" cy="15" r="2"/><path d="M12 11.5v1M12 17.5v1M8.5 15h1M14.5 15h1"/>',
+    'file-font': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9.2 17l2.3-6 2.3 6M10 15h3"/>',
+    'package': '<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/>',
+    'book': '<path d="M4 5a2 2 0 0 1 2-2h5v16H6a2 2 0 0 0-2 2z"/><path d="M20 5a2 2 0 0 0-2-2h-5v16h5a2 2 0 0 1 2 2z"/>'
+  };
+
+  const ORDER = [
+    'folder','folder-open','file','image','video','audio','document','app','archive','home','desktop','download',
+    'disk','hdd','ssd','nvme','usb','sdcard','phone','monitor','workspace','network','peers','ftp','smb','webdav',
+    'server','cloud','gdrive','onedrive','dropbox','star','trash','backup','template','convert','sliders',
+    'settings','keyboard','help','info','search','filter','eye','link','share','mail','bluetooth','lock','key','wifi',
+    'sync','clock','history','wave','gpu','cpu','battery','play','pause','stop','volume','mute','camera',
+    'fullscreen','zoom-in','zoom-out','scale','sun','moon','sort','grid','list','both','text','edit','rename',
+    'copy','cut','paste','duplicate','delete','move','open','export','import','refresh','exit','menu','panel-left',
+    'panel-right','plus','minus','close','check','chevron-down','chevron-left','chevron-right','chevron-up','arrow-up','arrow-right',
+    'more','dot','send','extract','hash','fullscreen-exit','logo','arrow-left','arrow-down','folder-eye','folder-out','palette',
+    'terminal','file-text','file-code','file-json','file-pdf','file-sheet','file-slides','file-shell','file-config','file-font','package','book'
+  ];
+
+  function svg(name, extraClass) {
+    const body = P[name] || P.file;
+    const cls = extraClass ? 'lc-icon ' + extraClass : 'lc-icon';
+    return '<svg class="' + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + body + '</svg>';
+  }
+
+  function has(name) { return Object.prototype.hasOwnProperty.call(P, name); }
+
+  window.Icons = { svg, has, names: ORDER, paths: P };
+})();

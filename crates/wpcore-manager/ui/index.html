@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wallpcore Manager V1.2</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/icons.js"></script>
+</head>
+<body data-accent="red">
+  <div id="app" class="app-shell">
+    <header class="menubar" id="menubar" role="menubar" aria-label="Menu principal">
+      <div class="menubar-left">
+        <div class="brand-badge" id="brandBtn" title="Wallpcore Manager V1.2">
+          <img src="/logo.svg" alt="Wallpcore" class="brand-logo" draggable="false" onerror="this.onerror=null;this.src='/logo.png'">
+        </div>
+        <nav class="menu-items" id="menuItems"></nav>
+      </div>
+      <div class="menubar-right" id="menubarRight">
+        <div class="search-wrap" title="Pesquisar arquivos (Ctrl+F)">
+          <span id="searchIcon"></span>
+          <input id="searchInput" class="search-input" type="text" placeholder="Pesquisar arquivos…" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="menu-group">
+          <button class="menu-btn" id="sortBtn" title="Listar por…"></button>
+        </div>
+        <button class="icon-btn" id="sortDirBtn" title="Direção da ordenação"></button>
+        <div class="menu-group">
+          <button class="menu-btn" id="displayModeBtn" title="Modo de exibição"></button>
+        </div>
+        <div class="menu-group">
+          <button class="icon-btn" id="accentBtn" title="Cor do tema"></button>
+        </div>
+        <div class="menu-group">
+          <button class="icon-btn" id="themeBtn" title="Alternar tema claro/escuro"></button>
+        </div>
+        <div class="menu-group">
+          <button class="menu-btn" id="scaleBtn" title="Escala da interface"></button>
+        </div>
+        <div class="zoom-control" title="Zoom dos arquivos (tamanho das miniaturas)">
+          <button class="icon-btn" id="zoomOutBtn" title="Reduzir zoom"></button>
+          <input type="range" id="zoomRange" class="zoom-range" min="60" max="200" step="10" value="100" aria-label="Zoom dos arquivos">
+          <button class="icon-btn" id="zoomInBtn" title="Aumentar zoom"></button>
+          <span class="zoom-value" id="zoomValue">100%</span>
+        </div>
+        <div class="menu-group">
+          <button class="icon-btn" id="helpBtn" title="Ajuda"></button>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace" id="workspace">
+      <aside class="panel left-panel" id="leftPanel" aria-label="Painel esquerdo">
+        <div class="panel-header">
+          <span class="panel-title"><span id="leftPanelIcon"></span><span class="ui-text" id="leftPanelTitle">Acessos gerais</span></span>
+          <div class="panel-controls">
+            <button class="mini-btn" id="collapseLeftBtn" title="Retrair/Expandir painel esquerdo (Alt+F)"></button>
+          </div>
+        </div>
+        <div class="left-body" id="leftBody"></div>
+        <div class="left-footer">
+          <button class="btn ghost-btn" id="addFolderSideBtn" title="Adicionar pasta aos acessos"></button>
+          <button class="btn ghost-btn" id="exportTplBtn" title="Exportar template"></button>
+          <button class="btn ghost-btn" id="importTplBtn" title="Importar template"></button>
+        </div>
+      </aside>
+
+      <div class="panel-resizer left-resizer" id="leftResizer" title="Arraste para redimensionar o painel esquerdo" role="separator" aria-orientation="vertical"></div>
+
+      <section class="center-stage">
+        <div class="tabs-bar" id="tabsBar" aria-label="Categorias e ações">
+          <div class="tabs-left" id="tabsLeft" role="tablist" aria-label="Categorias"></div>
+          <div class="nav-actions tabs-actions" id="tabsActions">
+            <button class="icon-btn" id="newFolderBtn" title="Nova pasta (Ctrl+Shift+N)"></button>
+            <button class="icon-btn" id="refreshBtn" title="Atualizar pasta (F5)"></button>
+            <button class="icon-btn" id="viewToggleBtn" title="Alternar grade / lista"></button>
+            <button class="icon-btn" id="pasteBtn" title="Colar (Ctrl+V)"></button>
+            <button class="icon-btn" id="folderToggleBtn" title="Mostrar pastas entre os arquivos"></button>
+          </div>
+        </div>
+        <div class="nav-bar" id="navBar">
+          <button class="icon-btn" id="backBtn" title="Voltar para a pasta anterior (Alt+←)"></button>
+          <button class="icon-btn" id="forwardBtn" title="Avançar para a pasta seguinte (Alt+→)"></button>
+          <button class="icon-btn" id="downBtn" title="Voltar à última pasta vista (Alt+↓)"></button>
+          <button class="icon-btn" id="upBtn" title="Subir para a pasta pai / raiz (Alt+↑)"></button>
+          <button class="icon-btn" id="homeBtn" title="Início (/home)"></button>
+          <div class="breadcrumb" id="breadcrumb"></div>
+        </div>
+        <div class="folder-strip" id="folderStrip"></div>
+        <div class="scanbar" id="scanbar"><div class="scanbar-fill" id="scanbarFill"></div></div>
+        <div class="content" id="content">
+          <div class="grid" id="grid"></div>
+          <div class="list-rows" id="rows" hidden></div>
+          <div class="empty" id="empty" hidden></div>
+        </div>
+        <div class="transfer-progress" id="transferProgress" hidden aria-live="polite">
+          <div class="tp-head">
+            <span class="tp-label" id="transferLabel">Copiando…</span>
+            <span class="tp-pct" id="transferPct">0%</span>
+          </div>
+          <div class="progress-bar tp-bar"><div class="progress-fill" id="transferFill"></div></div>
+          <div class="tp-msg" id="transferMsg"></div>
+        </div>
+      </section>
+
+      <div class="panel-resizer right-resizer" id="rightResizer" title="Arraste para redimensionar o painel direito" role="separator" aria-orientation="vertical"></div>
+
+      <aside class="panel right-panel" id="rightPanel" aria-label="Painel direito">
+        <div class="panel-header">
+          <span class="panel-title"><span id="rightPanelIcon"></span><span class="ui-text">Prévia e ações</span></span>
+          <div class="panel-controls">
+            <button class="mini-btn" id="collapseRightBtn" title="Retrair/Expandir painel direito (Alt+Y)"></button>
+          </div>
+        </div>
+        <div class="right-body" id="rightBody"></div>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <div class="status-left" id="statusLeft"></div>
+      <div class="status-right" id="statusRight"></div>
+    </footer>
+  </div>
+
+  <div id="dropdownHost"></div>
+  <div class="context-menu" id="contextMenu" role="menu"></div>
+  <div class="toast-host" id="toastHost"></div>
+  <div class="drop-overlay" id="dropOverlay">Solte os arquivos para copiar para a pasta atual</div>
+
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" id="modalBox" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h2 id="modalTitle"></h2>
+        <button class="mini-btn" id="modalCloseBtn" title="Fechar (Esc)"></button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot" id="modalFoot"></div>
+    </div>
+  </div>
+
+  <input type="file" id="filePicker" hidden>
+  <script src="/app.js"></script>
+</body>
+</html>

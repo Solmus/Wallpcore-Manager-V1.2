@@ -1,0 +1,15 @@
+{
+  "name": "Wallpcore Video Background",
+  "description": "Reproduz papéis de parede em vídeo na camada de fundo do GNOME Shell via D-Bus (v7: hwdec e monitores)",
+  "uuid": "wpcore-video@wpcore",
+  "version": 7,
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ]
+}

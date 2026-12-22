@@ -1,0 +1,17 @@
+Wallpcore Manager V1.2 — chave de assinatura
+Titular : Flavio Tiago Solai <solai_music@hotmail.com>
+Key ID  : 44F0A0811A1D35BC
+Fingerprint: AFEC5F263D1839FCFEE7DFC344F0A0811A1D35BC
+Algoritmo: ed25519 (assinatura) / cv25519 (criptografia)
+Criada  : 2026-12-21
+
+Arquivos assinados em dist/:
+  wallpcore-manager_1.2.0_amd64.deb
+  wallpcore-manager_1.2.0_amd64.deb.asc   (assinatura destacada do .deb)
+  SHA256SUMS
+  SHA256SUMS.asc
+
+Verificação:
+  gpg --import keys/wallpcore-signing-key.asc
+  gpg --verify dist/wallpcore-manager_1.2.0_amd64.deb.asc dist/wallpcore-manager_1.2.0_amd64.deb
+  (cd dist && sha256sum -c SHA256SUMS && gpg --verify SHA256SUMS.asc SHA256SUMS)

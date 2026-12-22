@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/wpcore-core", "crates/wpcore-manager"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+strip = true
+panic = "unwind"
+
+[profile.dev]
+opt-level = 1
