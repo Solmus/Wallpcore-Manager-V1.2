@@ -44,6 +44,57 @@
     return entry.category !== 'app';
   }
 
+  // ------------------------------------------------------------------ PASTAS ADICIONADAS / ABAS
+  function normalizeFolderPath(p) { return String(p || '').replace(/\/+$/, '') || '/'; }
+  // Pastas adicionadas usadas pelas abas Imagens / Vídeos / Documentos / Apps.
+  function categoryRoots() {
+    const folders = ((U.settings && U.settings.folders) || []).map(normalizeFolderPath).filter(Boolean);
+    const uniq = Array.from(new Set(folders));
+    if (uniq.length) return uniq;
+    return [normalizeFolderPath(U.dir || U.home || '/')];
+  }
+  function rootForEntry(entry, roots) {
+    const list = roots && roots.length ? roots : categoryRoots();
+    const tagged = entry && entry._root ? normalizeFolderPath(entry._root) : '';
+    if (tagged && list.includes(tagged)) return tagged;
+    const p = String((entry && entry.path) || '');
+    let best = '';
+    for (const r of list) {
+      if (p === r || p.startsWith(r === '/' ? '/' : r + '/')) {
+        if (!best || r.length > best.length) best = r;
+      }
+    }
+    return best || list[0];
+  }
+  function categoryGrouped() { return !!(U.settings && U.settings.categoryGroupByFolder); }
+  async function toggleCategoryGrouped() {
+    const next = !categoryGrouped();
+    try {
+      await patchSettings({ categoryGroupByFolder: next }, { silent: true });
+      renderContent();
+      toast(next ? 'Arquivos separados por pasta adicionada' : 'Todos os arquivos juntos', 'info');
+    } catch (e) { toast(e.message || String(e), 'error'); }
+  }
+  let countsSeq = 0;
+  async function refreshCategoryCounts() {
+    const seq = ++countsSeq;
+    try {
+      const r = await rpc('dir.counts', { paths: categoryRoots() });
+      if (seq !== countsSeq) return;
+      U.counts = r.counts || {};
+      renderTabs();
+    } catch (_) {}
+  }
+  function groupHeaderHtml(root, count) {
+    const r = normalizeFolderPath(root);
+    const label = ovLabel('folder.' + r, baseName(r) || r);
+    return '<div class="cat-group-head" data-group-path="' + esc(r) + '" role="button" tabindex="0" title="Clique para abrir a pasta · botão direito para opções">' +
+      '<span class="cat-group-icon">' + ovIconHtml('folder.' + r, 'folder') + '</span>' +
+      '<span class="cat-group-label">' + esc(label) + '</span>' +
+      '<span class="cat-group-path">' + esc(r) + '</span>' +
+      '<span class="cat-group-count">' + count + ' item(ns)</span></div>';
+  }
+
   const U = {
     app: null, env: null, settings: null, extraEntries: [], selection: new Set(), rightSections: {},
     view: 'files',            // files | category | apps | trash | network | duplicates | jobs | search
@@ -839,6 +890,7 @@
     await Promise.all(jobs);
     renderLeft();
     renderStatus();
+    refreshCategoryCounts();
     if (opts && opts.onlyLeft !== false && U.view !== 'files' && U.view !== 'category' && U.view !== 'search') { /* nada */ }
   }
 
@@ -1141,6 +1193,7 @@
     if (folders[index] !== path) { const i = folders.indexOf(path); if (i >= 0) folders.splice(i, 1); } else folders.splice(index, 1);
     await patchSettings({ folders });
     await loadLeftData();
+    if (U.view === 'category' || U.view === 'apps') await reloadCurrent(true);
     toast('Pasta removida dos acessos', 'ok');
   }
   async function addToSlideshowFolders(path) {
@@ -1148,6 +1201,7 @@
     if (!folders.includes(path)) folders.push(path);
     await patchSettings({ folders });
     await loadLeftData();
+    if (U.view === 'category' || U.view === 'apps') await reloadCurrent(true);
     toast('Pasta fixada: ' + path, 'ok');
   }
   async function copyText(text) {
@@ -1163,7 +1217,7 @@
       const key = 'tab.' + c.id;
       const active = (U.view === 'category' && U.tab === c.id) || (U.view === 'apps' && c.id === 'apps');
       const count = U.counts[c.cat];
-      return '<button type="button" class="lib-tab' + (active ? ' active' : '') + '" data-tab="' + c.id + '" role="tab" aria-selected="' + active + '" title="' + esc(ovLabel(key, c.label)) + ' (clique com o botão direito para personalizar)">' +
+      return '<button type="button" class="lib-tab' + (active ? ' active' : '') + '" data-tab="' + c.id + '" role="tab" aria-selected="' + active + '" title="' + esc(ovLabel(key, c.label)) + ' — arquivos das pastas adicionadas (botão direito para opções)">' +
         ovIconHtml(key, c.icon) +
         '<span class="ui-text">' + esc(ovLabel(key, c.label)) + '</span>' +
         (count !== undefined && count !== null ? '<span class="lib-tab-count">' + count + '</span>' : '') + '</button>';
@@ -1218,7 +1272,12 @@
       const c = CATS.find((x) => x.id === tab.dataset.tab);
       if (!c) return;
       const key = 'tab.' + c.id;
-      openCustomizeDialog({ key, label: c.label, icon: c.icon, kind: 'tab' });
+      showContext(e.clientX, e.clientY, [
+        { header: ovLabel(key, c.label) },
+        { label: 'Mostrar por pastas', icon: 'folder', checked: !!categoryGrouped(), action: toggleCategoryGrouped },
+        { separator: true },
+        { label: 'Personalizar ícone/rótulo…', icon: 'edit', action: () => openCustomizeDialog({ key, label: c.label, icon: c.icon, kind: 'tab' }) },
+      ]);
     });
   }
 
@@ -1244,14 +1303,17 @@
       let html = '';
       parts.forEach((p, i) => {
         if (i > 0) html += sep;
-        html += crumbBtn(p.label, p.path, i === parts.length - 1 && U.view === 'files', i === 0 ? 'home' : '');
+        // O botão "Início" já fica ao lado da seta para cima; na barra de endereço o texto basta.
+        html += crumbBtn(p.label, p.path, i === parts.length - 1 && U.view === 'files', '');
       });
       if (U.view === 'files' && U.fileTypeFilter) {
         html += '<button type="button" class="filter-chip" id="crumbFilterChip" title="Remover filtro de tipo de arquivo (Esc)">' + ic('filter') + '<span>.' + esc(U.fileTypeFilter) + '</span>' + ic('close') + '</button>';
       }
       if (U.view === 'category') {
         const c = CATS.find((x) => x.id === U.tab);
-        html += sep + '<span class="tag accent" style="display:inline-flex;align-items:center;gap:.25rem">' + (c ? ovIconHtml('tab.' + c.id, c.icon) : ic('filter')) + esc(c ? ovLabel('tab.' + c.id, c.label) : '') + ' — recursivo</span>';
+        const roots = categoryRoots();
+        const rootsTag = roots.length === 1 ? 'pasta adicionada' : roots.length + ' pastas adicionadas';
+        html += sep + '<span class="tag accent" style="display:inline-flex;align-items:center;gap:.25rem" title="' + esc(roots.join(' · ')) + '">' + (c ? ovIconHtml('tab.' + c.id, c.icon) : ic('filter')) + esc(c ? ovLabel('tab.' + c.id, c.label) : '') + ' — ' + rootsTag + '</span>';
       }
       el.innerHTML = html;
       const chip = $('#crumbFilterChip', el);
@@ -1273,32 +1335,10 @@
   }
 
   function renderFolderStrip() {
+    // A faixa de pastas abaixo do endereço foi removida: as abas agregam
+    // automaticamente os arquivos de todas as pastas adicionadas.
     const el = $('#folderStrip');
-    if (!el) return;
-    const folders = ((U.settings && U.settings.folders) || []).filter(Boolean);
-    // Sem o rótulo "Pastas" antes dos chips.
-    const chips = folders.map((f) =>
-      '<button type="button" class="folder-chip' + (U.view === 'files' && U.dir === f ? ' active' : '') + '" data-strip="' + esc(f) + '" title="' + esc(f) + '">' +
-      ovIconHtml('folder.' + f, 'folder') + '<span>' + esc(ovLabel('folder.' + f, baseName(f))) + '</span></button>').join('');
-    const filterChip = U.fileTypeFilter && U.view === 'files'
-      ? '<button type="button" class="filter-chip" id="stripFilterChip" title="Remover filtro de tipo de arquivo (Esc)">' + ic('filter') + '<span>.' + esc(U.fileTypeFilter) + '</span>' + ic('close') + '</button>'
-      : '';
-    el.innerHTML = chips + filterChip;
-    el.classList.toggle('empty', !el.innerHTML);
-    $$('.folder-chip', el).forEach((b) => {
-      b.onclick = () => navigateTo(b.dataset.strip);
-      b.oncontextmenu = (e) => {
-        e.preventDefault();
-        showContext(e.clientX, e.clientY, [
-          { label: 'Abrir', icon: 'folder-open', action: () => navigateTo(b.dataset.strip) },
-          { label: 'Abrir no terminal', icon: 'terminal', action: () => rpc('file.openTerminal', { path: b.dataset.strip }).catch((err) => toast(err.message, 'error')) },
-          { label: 'Renomear ícone/rótulo…', icon: 'edit', action: () => openCustomizeDialog({ key: 'folder.' + b.dataset.strip, label: baseName(b.dataset.strip), icon: 'folder', kind: 'folder' }) },
-          { label: 'Remover dos acessos', icon: 'trash', danger: true, action: () => addToSlideshowFolders(U.settings.folders.filter((x) => x !== b.dataset.strip)) },
-        ]);
-      };
-    });
-    const fc = $('#stripFilterChip', el);
-    if (fc) fc.onclick = (e) => { e.stopPropagation(); clearFileTypeFilter(); };
+    if (el) { el.innerHTML = ''; el.classList.add('empty'); }
   }
   function clearFileTypeFilter() {
     if (!U.fileTypeFilter) return;
@@ -1444,8 +1484,8 @@
       renderLeft();
       renderStatus();
       renderRight();
-      // contagem das abas em segundo plano
-      rpc('dir.counts', { path: U.dir }).then((r) => { if (seq === U.loadSeq) { U.counts = r.counts || {}; renderTabs(); } }).catch(() => {});
+      // contagem das abas em segundo plano (soma das pastas adicionadas)
+      refreshCategoryCounts();
     } catch (e) {
       if (seq !== U.loadSeq) return;
       toast(e.message || String(e), 'error');
@@ -1458,13 +1498,31 @@
   async function loadCategory(tabId) {
     const c = CATS.find((x) => x.id === tabId) || CATS[0];
     const seq = ++U.loadSeq;
+    const roots = categoryRoots();
     setLoading(true);
     U.catEntries = [];
     renderContent();
     try {
-      const data = await rpc('dir.category', { path: U.dir || U.home, category: c.cat, limit: 4000 });
+      // Agrega automaticamente os arquivos de todas as pastas adicionadas.
+      const results = await Promise.all(roots.map(async (root) => {
+        try {
+          const data = await rpc('dir.category', { path: root, category: c.cat, limit: 4000 });
+          return (data.entries || []).map((e) => Object.assign({}, e, { _root: root }));
+        } catch (_) { return []; }
+      }));
       if (seq !== U.loadSeq) return;
-      U.catEntries = data.entries || [];
+      const seen = new Set();
+      const merged = [];
+      for (const arr of results) {
+        for (const e of arr) {
+          if (!e || !e.path || seen.has(e.path)) continue;
+          seen.add(e.path);
+          merged.push(e);
+        }
+      }
+      U.catEntries = merged;
+      U.counts[c.cat] = merged.length;
+      renderTabs();
       renderContent();
       renderStatus();
     } catch (e) {
@@ -1562,7 +1620,15 @@
         grid.innerHTML = '';
         let title = 'Nenhum arquivo encontrado', text = '', iconName = 'folder-open';
         let actions = U.view === 'files' ? [{ label: 'Nova pasta', icon: 'plus', action: newFolderDialog }] : [];
-        if (U.view === 'category') { const c = CATS.find((x) => x.id === U.tab); title = 'Nada em ' + (c ? c.label : '') + ' por aqui'; text = 'Não há ' + (c ? c.label.toLowerCase() : 'itens') + ' em ' + U.dir + ' nem nas subpastas. Escolha outra pasta no painel esquerdo.'; iconName = c ? c.icon : 'filter'; }
+        if (U.view === 'category') {
+          const c = CATS.find((x) => x.id === U.tab);
+          const roots = categoryRoots();
+          const names = roots.map((f) => ovLabel('folder.' + f, baseName(f) || f)).join(', ');
+          title = 'Nada em ' + (c ? c.label : '') + ' por aqui';
+          text = 'Não há ' + (c ? c.label.toLowerCase() : 'itens') + ' nas pastas adicionadas' + (names ? ' (' + names + ')' : '') + '. Use "Adicionar pasta" no painel esquerdo para incluir mais pastas.';
+          iconName = c ? c.icon : 'filter';
+          actions = [{ label: 'Adicionar pasta…', icon: 'plus', action: addFolderDialog }];
+        }
         else if (U.view === 'search') { title = 'Nada encontrado'; text = 'Nenhum resultado para "' + U.search.query + '".'; iconName = 'search'; }
         else if (U.fileTypeFilter) { title = 'Nenhum arquivo .' + U.fileTypeFilter; text = 'Nenhum arquivo com a extensão .' + U.fileTypeFilter + ' em ' + U.dir + '.'; iconName = 'filter'; actions = [{ label: 'Limpar filtro', icon: 'close', action: clearFileTypeFilter }, ...actions]; }
         else if (!U.foldersVisible && (U.listing.entries || []).some((e) => e.isDir)) { title = 'Pastas ocultas'; text = 'Mostrando somente os arquivos fora das pastas em ' + U.dir + '.'; iconName = 'folder-out'; actions = [{ label: 'Mostrar pastas', icon: 'folder-eye', action: toggleFoldersVisible }, ...actions]; }
@@ -1579,7 +1645,32 @@
         if (!shown.length) { U.visible = sorted; grid.innerHTML = ''; showEmpty('search', 'Nada corresponde a "' + q + '"', 'Pressione Enter na busca para procurar recursivamente em ' + U.dir + '.', [{ label: 'Buscar em subpastas', icon: 'search', action: runSearch }]); renderSelectionDependent(); return; }
       }
       U.visible = shown;
-      grid.innerHTML = shown.map((entry, idx) => cardHtml(entry, idx, U.view !== 'files')).join('');
+      if (U.view === 'category' && categoryGrouped()) {
+        const roots = categoryRoots();
+        const buckets = new Map(roots.map((r) => [r, []]));
+        for (const e of shown) {
+          const r = rootForEntry(e, roots);
+          if (!buckets.has(r)) buckets.set(r, []);
+          buckets.get(r).push(e);
+        }
+        const orderedRoots = [...roots, ...Array.from(buckets.keys()).filter((r) => !roots.includes(r))];
+        const flat = [];
+        const parts = [];
+        for (const r of orderedRoots) {
+          const list = sortedEntries(buckets.get(r) || []);
+          if (!list.length) continue;
+          parts.push(groupHeaderHtml(r, list.length));
+          for (const e of list) {
+            const idx = flat.length;
+            flat.push(e);
+            parts.push(cardHtml(e, idx, true));
+          }
+        }
+        U.visible = flat;
+        grid.innerHTML = parts.join('');
+      } else {
+        grid.innerHTML = shown.map((entry, idx) => cardHtml(entry, idx, U.view !== 'files')).join('');
+      }
       grid.dataset.mode = 'entries';
       renderSelectionDependent();
       maybeProbeForResolution();
@@ -1685,6 +1776,12 @@
   function bindContentEvents() {
     const content = $('#content');
     content.addEventListener('click', (e) => {
+      const groupHead = e.target.closest('.cat-group-head');
+      if (groupHead && groupHead.dataset.groupPath) {
+        e.preventDefault();
+        if (!(U.view === 'files' && U.dir === groupHead.dataset.groupPath)) navigateTo(groupHead.dataset.groupPath).catch((err) => toast(err.message || String(err), 'error'));
+        return;
+      }
       const card = e.target.closest('#grid .card');
       if (!card) return;
       const entry = entryByPath(card.dataset.path);
@@ -1712,6 +1809,26 @@
       if (row) { e.preventDefault(); const fn = rowHandlers[row.dataset.rowDbl + ':' + row.dataset.rowId]; if (fn) fn(); }
     });
     content.addEventListener('contextmenu', (e) => {
+      const groupHead = e.target.closest('.cat-group-head');
+      if (groupHead && groupHead.dataset.groupPath) {
+        e.preventDefault();
+        const gp = groupHead.dataset.groupPath;
+        showContext(e.clientX, e.clientY, [
+          { header: ovLabel('folder.' + gp, baseName(gp) || gp) },
+          { label: 'Abrir pasta', icon: 'folder-open', action: () => navigateTo(gp) },
+          { label: 'Mostrar por pastas', icon: 'folder', checked: !!categoryGrouped(), action: toggleCategoryGrouped },
+          { separator: true },
+          { label: 'Remover dos acessos', icon: 'trash', danger: true, action: async () => {
+              const folders = (U.settings.folders || []).filter((x) => normalizeFolderPath(x) !== normalizeFolderPath(gp));
+              try {
+                await patchSettings({ folders });
+                await loadLeftData(); await reloadCurrent(true);
+                toast('Pasta removida dos acessos', 'ok');
+              } catch (err) { toast(err.message || String(err), 'error'); }
+            } },
+        ]);
+        return;
+      }
       const card = e.target.closest('#grid .card');
       if (card) {
         e.preventDefault();
@@ -1854,16 +1971,28 @@
 
   // ------------------------------------------------------------------ APPS (view)
   async function loadApps() {
-    if (!U.appScanRoot) U.appScanRoot = U.dir || U.home;
+    const roots = categoryRoots();
+    U.appScanRoot = roots.join(' · ');
     U.appsLoading = true; renderContent();
-    const [scanRes, instRes] = await Promise.allSettled([
-      rpc('apps.scan', { root: U.appScanRoot }),
-      rpc('apps.installed'),
+    const [scans, instRes] = await Promise.all([
+      Promise.allSettled(roots.map((root) => rpc('apps.scan', { root }))),
+      rpc('apps.installed').catch(() => null),
     ]);
-    if (scanRes.status === 'fulfilled') U.apps = (scanRes.value && scanRes.value.apps) || [];
-    else { toast(scanRes.reason && scanRes.reason.message ? scanRes.reason.message : String(scanRes.reason), 'error'); U.apps = []; }
-    if (instRes.status === 'fulfilled') U.installedApps = (instRes.value && instRes.value.apps) || [];
-    else U.installedApps = [];
+    const seen = new Set();
+    const merged = [];
+    let firstErr = null;
+    scans.forEach((r, i) => {
+      if (r.status === 'fulfilled') {
+        for (const a of ((r.value && r.value.apps) || [])) {
+          if (!a || !a.path || seen.has(a.path)) continue;
+          seen.add(a.path);
+          merged.push(Object.assign({}, a, { _root: roots[i] }));
+        }
+      } else if (!firstErr) firstErr = r.reason;
+    });
+    U.apps = merged;
+    if (firstErr && !merged.length) toast(firstErr.message || String(firstErr), 'error');
+    U.installedApps = (instRes && instRes.apps) || [];
     U.appsLoading = false; renderBreadcrumb(); renderContent(); renderStatus();
   }
   function openAppsView() {
@@ -1872,13 +2001,15 @@
       if (U.stack.length > 60) U.stack.shift();
       U.forwardStack = [];
     }
-    U.appScanRoot = U.dir || U.home; U.view = 'apps'; U.tab = 'apps'; U.selection.clear(); U.search.active = false; U.fileTypeFilter = '';
+    U.view = 'apps'; U.tab = 'apps'; U.selection.clear(); U.search.active = false; U.fileTypeFilter = '';
     renderTabs(); renderBreadcrumb(); renderLeft(); loadApps();
   }
   function renderApps() {
     $('#grid').innerHTML = '';
     const rows = $('#rows'); rows.hidden = false;
-    const head = '<div class="row-card" style="background:transparent;border-style:dashed"><div class="row-icon">' + ic('app') + '</div><div class="row-main"><div class="row-title">Apps — instalar e desinstalar</div><div class="row-sub">Instaláveis (.deb e .sh) em ' + esc(U.appScanRoot) + ' · ' + U.apps.length + ' para instalar · ' + U.installedApps.length + ' instalado(s) pelo usuário</div></div><div class="row-actions"><button type="button" class="btn small" data-app-rescan>' + ic('refresh') + '<span>Atualizar</span></button></div></div>';
+    const roots = categoryRoots();
+    const rootLabel = roots.map((r) => ovLabel('folder.' + r, baseName(r) || r)).join(', ');
+    const head = '<div class="row-card" style="background:transparent;border-style:dashed"><div class="row-icon">' + ic('app') + '</div><div class="row-main"><div class="row-title">Apps — instalar e desinstalar</div><div class="row-sub">Instaláveis (.deb e .sh) nas pastas adicionadas: ' + esc(rootLabel) + ' · ' + U.apps.length + ' para instalar · ' + U.installedApps.length + ' instalado(s) pelo usuário</div></div><div class="row-actions"><button type="button" class="btn small" data-app-rescan>' + ic('refresh') + '<span>Atualizar</span></button></div></div>';
     if (U.appsLoading) { rows.innerHTML = head + '<div class="side-empty">Analisando pacotes e aplicativos instalados…</div>'; bindAppRows(); return; }
     const installedHtml = U.installedApps.length
       ? '<div class="row-card" style="background:transparent;border-style:dashed"><div class="row-icon">' + ic('check') + '</div><div class="row-main"><div class="row-title">Aplicativos instalados pelo usuário</div><div class="row-sub">Somente aplicativos instalados pelo usuário podem ser desinstalados aqui (pacotes do sistema e bibliotecas são protegidos).</div></div></div>' +
@@ -1891,18 +2022,31 @@
             '<div class="row-actions"><button type="button" class="btn small danger-btn" data-app-uninstall="' + idx + '">' + ic('trash') + '<span>Desinstalar</span></button></div></div>';
         }).join('')
       : '';
-    const installableHtml = U.apps.length
-      ? '<div class="row-card" style="background:transparent;border-style:dashed"><div class="row-icon">' + ic('download') + '</div><div class="row-main"><div class="row-title">Disponíveis para instalar</div><div class="row-sub">Pacotes .deb e scripts .sh ainda não instalados.</div></div></div>' +
-        U.apps.map((a) =>
-          '<div class="row-card" data-app="' + esc(a.path) + '" data-row-ctx="app" data-row-id="' + esc(a.path) + '">' +
-          '<div class="row-icon">' + ic(a.kind === 'deb' ? 'package' : 'file-shell') + '</div>' +
-          '<div class="row-main"><div class="row-title">' + esc(a.name) + ' <span class="tag accent">' + esc(a.kind) + '</span>' + (a.version ? ' <span class="tag">v' + esc(a.version) + '</span>' : '') + '</div>' +
-          '<div class="row-sub">' + esc(a.description || '') + (a.package ? ' · pacote ' + esc(a.package) : '') + ' · ' + humanSize(a.size) + '</div></div>' +
-          '<div class="row-actions"><button type="button" class="btn small accent-btn" data-app-install="' + esc(a.path) + '">' + ic('download') + '<span>Instalar</span></button></div></div>').join('')
-      : '';
+    const appRowHtml = (a) =>
+      '<div class="row-card" data-app="' + esc(a.path) + '" data-row-ctx="app" data-row-id="' + esc(a.path) + '">' +
+      '<div class="row-icon">' + ic(a.kind === 'deb' ? 'package' : 'file-shell') + '</div>' +
+      '<div class="row-main"><div class="row-title">' + esc(a.name) + ' <span class="tag accent">' + esc(a.kind) + '</span>' + (a.version ? ' <span class="tag">v' + esc(a.version) + '</span>' : '') + '</div>' +
+      '<div class="row-sub">' + esc(a.description || '') + (a.package ? ' · pacote ' + esc(a.package) : '') + ' · ' + humanSize(a.size) + '</div></div>' +
+      '<div class="row-actions"><button type="button" class="btn small accent-btn" data-app-install="' + esc(a.path) + '">' + ic('download') + '<span>Instalar</span></button></div></div>';
+    let installableHtml = '';
+    if (U.apps.length) {
+      const intro = '<div class="row-card" style="background:transparent;border-style:dashed"><div class="row-icon">' + ic('download') + '</div><div class="row-main"><div class="row-title">Disponíveis para instalar</div><div class="row-sub">Pacotes .deb e scripts .sh ainda não instalados.</div></div></div>';
+      if (categoryGrouped()) {
+        const buckets = new Map();
+        for (const a of U.apps) {
+          const r = rootForEntry(a, roots);
+          if (!buckets.has(r)) buckets.set(r, []);
+          buckets.get(r).push(a);
+        }
+        const ordered = [...roots.filter((r) => buckets.has(r)), ...Array.from(buckets.keys()).filter((r) => !roots.includes(r))];
+        installableHtml = intro + ordered.map((r) => groupHeaderHtml(r, buckets.get(r).length) + buckets.get(r).map(appRowHtml).join('')).join('');
+      } else {
+        installableHtml = intro + U.apps.map(appRowHtml).join('');
+      }
+    }
     if (!U.installedApps.length && !U.apps.length) {
       rows.innerHTML = head;
-      showEmpty('app', 'Nenhum app encontrado', 'Coloque arquivos .deb ou .sh em ' + U.appScanRoot + ' (ou navegue até outra pasta e volte à aba Apps). Aplicativos já instalados são ocultados dos instaláveis.', [{ label: 'Atualizar', icon: 'refresh', action: loadApps }]);
+      showEmpty('app', 'Nenhum app encontrado', 'Coloque arquivos .deb ou .sh nas pastas adicionadas (' + rootLabel + ') e use Atualizar. Aplicativos já instalados são ocultados dos instaláveis.', [{ label: 'Adicionar pasta…', icon: 'plus', action: addFolderDialog }, { label: 'Atualizar', icon: 'refresh', action: loadApps }]);
       bindAppRows(); return;
     }
     showEmptyHide();
@@ -2883,7 +3027,11 @@
     const st = U.settings || {};
     const sortBy = st.sortBy || 'name';
     return [
-      { header: 'Área de trabalho — ' + (U.dir || '') },
+      ...(U.view === 'category' || U.view === 'apps' ? [
+        { label: 'Mostrar por pastas', icon: 'folder', checked: !!categoryGrouped(), action: toggleCategoryGrouped },
+        { separator: true },
+      ] : []),
+      { header: U.view === 'category' ? ('Pastas adicionadas — ' + (CATS.find((c) => c.id === U.tab)?.label || '')) : ('Área de trabalho — ' + (U.dir || '')) },
       { label: 'Nova pasta…', icon: 'plus', keys: 'Ctrl+Shift+N', disabled: !inFiles, action: newFolderDialog },
       { label: 'Adicionar pasta aos acessos', icon: 'folder', action: () => addToSlideshowFolders(U.dir) },
       { label: 'Colar', icon: 'paste', keys: 'Ctrl+V', disabled: !canPaste, action: () => pasteInto(U.dir) },
@@ -2897,6 +3045,10 @@
         ['name', 'Nome', 'text'], ['type', 'Tipo', 'filter'], ['date', 'Data', 'clock'], ['resolution', 'Resolução', 'monitor'], ['size', 'Tamanho', 'hash'],
       ].map(([id, l, i]) => ({ label: l, icon: i, checked: sortBy === id, action: () => patchSettings({ sortBy: id }).then(() => reloadCurrent(true)) })) },
       { label: 'Exibir', icon: 'eye', children: () => [
+        ...(U.view === 'category' || U.view === 'apps' ? [
+          { label: 'Mostrar por pastas', icon: 'folder', checked: !!categoryGrouped(), action: toggleCategoryGrouped },
+          { separator: true },
+        ] : []),
         { label: 'Miniaturas dos arquivos', icon: 'image', checked: !!st.showThumbnails, action: () => patchSettings({ showThumbnails: !st.showThumbnails }) },
         { label: 'Nomes dos arquivos', icon: 'text', checked: !!st.showNames, action: () => patchSettings({ showNames: !st.showNames }) },
         { label: 'Miniaturas + nomes', icon: 'both', action: () => patchSettings({ showThumbnails: true, showNames: true }) },
@@ -3098,7 +3250,7 @@
     openModal({
       title: 'Adicionar pasta aos acessos', icon: 'folder', size: 'narrow',
       bodyHtml: '<div class="field"><span>Caminho da pasta</span><input id="afPath" class="input" value="' + esc(U.dir || U.home) + '" placeholder="/home/usuário/Imagens"></div>' +
-        '<div class="hint">A pasta é fixada no painel esquerdo e usada pela exibição automática (Exibição).</div>',
+        '<div class="hint">A pasta é fixada no painel esquerdo, usada pela exibição automática (Exibição) e incluída automaticamente nas abas Imagens, Vídeos, Documentos e Apps.</div>',
       footHtml: '<button type="button" class="btn ghost-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Cancelar</button><button type="button" class="btn accent-btn" id="afOk">' + ic('plus') + '<span>Adicionar</span></button>',
     });
     const go = async () => {
@@ -3108,6 +3260,7 @@
         const folders = (U.settings.folders || []).slice();
         if (!folders.includes(r.path)) folders.push(r.path);
         await patchSettings({ folders }); await loadLeftData();
+        if (U.view === 'category' || U.view === 'apps') await reloadCurrent(true);
         toast('Pasta adicionada: ' + r.path, 'ok'); closeModal();
       } catch (e) { toast('Pasta inválida: ' + e.message, 'error'); }
     };

@@ -78,10 +78,32 @@ pub async fn dispatch(state: Arc<AppState>, method: &str, params: Value) -> Resu
 
         "dir.list" => dir_list(&state, &params).await,
         "dir.counts" => {
-            let path = PathBuf::from(req_s(&params, "path")?);
-            let counts = tokio::task::spawn_blocking(move || files::category_counts(&path))
-                .await
-                .map_err(|e| e.to_string())?;
+            // Aceita um único `path` ou uma lista `paths` (pastas adicionadas) e soma as contagens.
+            let mut paths: Vec<PathBuf> = Vec::new();
+            if let Some(arr) = params.get("paths").and_then(|v| v.as_array()) {
+                for v in arr {
+                    if let Some(p) = v.as_str().map(str::trim).filter(|p| !p.is_empty()) {
+                        let pb = PathBuf::from(p);
+                        if !paths.contains(&pb) {
+                            paths.push(pb);
+                        }
+                    }
+                }
+            }
+            if paths.is_empty() {
+                paths.push(PathBuf::from(req_s(&params, "path")?));
+            }
+            let counts = tokio::task::spawn_blocking(move || {
+                let mut total: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+                for p in paths {
+                    for (k, v) in files::category_counts(&p) {
+                        *total.entry(k).or_insert(0) += v;
+                    }
+                }
+                total
+            })
+            .await
+            .map_err(|e| e.to_string())?;
             Ok(json!({"counts": counts}))
         }
         "dir.category" => dir_category(&params).await,

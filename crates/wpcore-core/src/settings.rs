@@ -141,6 +141,8 @@ pub struct Settings {
     pub sort_by: String, // name | type | date | resolution | size
     pub sort_dir: String, // asc | desc
     pub category: String, // images | videos | audio | documents | apps
+    /// Nas abas de categoria, separa os arquivos por pasta adicionada (Exibir > Mostrar por pastas).
+    pub category_group_by_folder: bool,
 
     pub hwdec: String, // auto-safe | vaapi | nvdec | no
     pub renderer: String, // gpu | cpu
@@ -202,6 +204,7 @@ impl Default for Settings {
             sort_by: "name".into(),
             sort_dir: "asc".into(),
             category: "images".into(),
+            category_group_by_folder: false,
             hwdec: "auto-safe".into(),
             renderer: "gpu".into(),
             battery_limit: 20,

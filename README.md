@@ -11,6 +11,9 @@ Gerenciador de arquivos + wallpapers para Linux (GNOME), com motor próprio em *
 ### Gerenciador de arquivos
 - Navegação por pastas com breadcrumb, pilha voltar/avançar, busca recursiva e filtro local.
 - Abas acima da grade: **Imagens, Vídeos, Áudio, Documentos, Apps** e **Pasta atual**.
+  - As abas agregam automaticamente os arquivos de **todas as pastas adicionadas** (sem
+    precisar abrir cada pasta). Clique com o botão direito na aba ou no fundo da área de
+    arquivos → **Mostrar por pastas** para agrupar por pasta adicionada.
   - A aba **Apps** lista somente `.deb` e `.sh` instaláveis e oculta os já instalados.
 - Modos de exibição da grade: ícones + textos, somente ícones, somente textos; miniaturas,
   nomes, extensões, detalhes e diretório; zoom dos arquivos; ordenação por nome, tipo, data,
