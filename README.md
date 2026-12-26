@@ -1,4 +1,4 @@
-# Wallpcore Manager V1.2
+# Wallpcore Manager V1.3
 
 Gerenciador de arquivos + wallpapers para Linux (GNOME), com motor próprio em **Rust**
 (`wpcore-core`) e interface **Tauri v2 / WebKitGTK** embutida no binário.
@@ -132,7 +132,8 @@ Gerenciador de arquivos + wallpapers para Linux (GNOME), com motor próprio em *
 │       ├── ui/{index.html,styles.css,icons.js,app.js,logo.svg}
 │       ├── resources/extension/ # extensão GNOME embutida
 │       └── icons/icon.png
-├── packaging/build-deb.sh      # gera dist/*.deb assinado + SHA256SUMS
+├── packaging/build-deb.sh      # gera dist/*.deb assinado + SHA256SUMS (bibliotecas do sistema)
+├── packaging/build-appimage.sh # gera dist/*.AppImage portável/autocontido assinado
 ├── keys/                       # chave pública de assinatura + fingerprint
 ├── dist/                       # artefatos gerados
 └── ARCHITECTURE.md
@@ -169,11 +170,12 @@ O bridge imprime `WPCORE_BRIDGE http://127.0.0.1:<porta>/?token=<hex>`.
 
 ```bash
 packaging/build-deb.sh          # compila release, empacota, assina e gera checksums
-# O rclone embutido é procurado em packaging/rclone, no PATH ou via RCLONE_BIN;
-# o copyright do rclone vem de /usr/share/doc/rclone/copyright (ou RCLONE_COPYRIGHT):
+# O rclone embutido é procurado em packaging/rclone, /opt/wallpcore-manager/rclone,
+# no PATH ou via RCLONE_BIN; o copyright do rclone vem de
+# /usr/share/doc/rclone/copyright (ou RCLONE_COPYRIGHT):
 RCLONE_BIN=/caminho/para/rclone RCLONE_COPYRIGHT=/caminho/copyright packaging/build-deb.sh
-sudo apt install ./dist/wallpcore-manager_1.2.2_amd64.deb
-# ou: sudo dpkg -i dist/wallpcore-manager_1.2.2_amd64.deb && sudo apt -f install
+sudo apt install ./dist/wallpcore-manager_1.3.0_amd64.deb
+# ou: sudo dpkg -i dist/wallpcore-manager_1.3.0_amd64.deb && sudo apt -f install
 ```
 
 O pacote instala:
@@ -185,10 +187,48 @@ O pacote instala:
 - `/usr/share/doc/wallpcore-manager/{copyright,copyright-rclone,README.md}`
 - `/usr/share/wallpcore-manager/extension/wpcore-video@wpcore/` (cópia de referência)
 
-Dependências: `libgtk-3-0`, `libwebkit2gtk-4.1-0`, `libjavascriptcoregtk-4.1-0`,
-`libsoup-3.0-0`, `libsecret-1-0`, `fuse3`.
-Recomendados: `mpv`, `ffmpeg`, `zip`, `unzip`, `p7zip-full`, `util-linux`, `xdg-utils`,
-`gnome-shell-extension-prefs`. Sugerido: `rar` (para criar `.rar`).
+Dependências (geradas a partir do `DT_NEEDED` real do binário, com alternativas
+`nome-antigo | nome-t64` para funcionar em Debian/Ubuntu antigos e nos ciclos t64):
+`libgtk-3-0 | libgtk-3-0t64`, `libgdk-pixbuf-2.0-0 | libgdk-pixbuf-2.0-0t64`,
+`libglib2.0-0 | libglib2.0-0t64`, `libcairo2`, `libdbus-1-3`, `libwebkit2gtk-4.1-0`,
+`libsoup-3.0-0`, `libjavascriptcoregtk-4.1-0`, `libsecret-1-0`,
+`libgcc-s1 | libgcc1`, `libc6`; ferramentas de runtime: `fuse3`, `libglib2.0-bin`
+(`gio`/`gsettings`), `util-linux` (`lsblk`) e `xdg-utils` (`xdg-open`). Recomendados:
+`mpv | mplayer`, `ffmpeg`, `zip`, `unzip`, `p7zip-full`, `util-linux`,
+`gnome-shell-extension-prefs`, `xdg-utils`. Sugerido: `rar` (para criar `.rar`).
+
+**Política do pacote `.deb`:** ele **não empacota bibliotecas compartilhadas** (usa
+sempre as do sistema declaradas em `Depends`) e os scripts `postinst`/`postrm` apenas
+atualizam caches de menu/ícones (`update-desktop-database`/`gtk-update-icon-cache`);
+nunca removem ou alteram bibliotecas do sistema, nunca mexem em `/etc/passwd` ou
+`/etc/shells` e nunca alteram o shell do usuário. O `build-deb.sh` falha se detectar
+arquivos `.so` no pacote.
+
+## AppImage portável (autocontido)
+
+```bash
+packaging/build-appimage.sh     # compila, empacota, assina e atualiza SHA256SUMS
+chmod +x dist/wallpcore-manager_1.3.0_x86_64.AppImage
+./dist/wallpcore-manager_1.3.0_x86_64.AppImage
+```
+
+O AppImage não precisa de instalação (`apt`/`dpkg`) e **não modifica nada do sistema**
+(bibliotecas, arquivos ou shell do usuário). Ele é autocontido: leva o binário, o
+`rclone`, o WebKitGTK (biblioteca + `WebKitWebProcess`/`WebKitNetworkProcess`/
+`WebKitGPUProcess` + `injected-bundle`), os loaders do glycin (decodificação de imagens
+do WebKitGTK), GTK 3, GLib/GIO, gdk-pixbuf (loaders), GStreamer (plugins + scanner),
+schemas GSettings e módulos GTK, além de todas as bibliotecas de usuário dessas pilhas
+(incluindo `bwrap`/`xdg-dbus-proxy` para o sandbox do WebKit). Ficam de fora, vindo do
+sistema, apenas as bibliotecas-base: `glibc`/loader/NSS, `libstdc++`/`libgcc_s` e a
+pilha de vídeo/drivers (`libGL`, `libEGL`, `libGLX`, `libdrm`, `libgbm`, `libvulkan`,
+`libnvidia*` etc.). Caches de runtime são gravados somente em
+`~/.cache/wallpcore-manager/appimage/`.
+O `appimagetool` e o `patchelf` (usado no RPATH dos loaders do glycin) são usados de
+cache local ou baixados automaticamente para `~/.cache/wallpcore-build/` (ou use
+`APPIMAGETOOL=/caminho/AppRun`, `PATCHELF_BIN=/caminho/patchelf`). Observação: como o
+binário é compilado no Ubuntu 26.04, a `glibc` e o `libstdc++` do sistema-alvo precisam
+ser compatíveis com a ABI do build; o restante das dependências não depende das versões
+do Ubuntu.
 
 ## Assinatura e verificação
 
@@ -198,7 +238,8 @@ Recomendados: `mpv`, `ffmpeg`, `zip`, `unzip`, `p7zip-full`, `util-linux`, `xdg-
 
 ```bash
 gpg --import keys/wallpcore-signing-key.asc
-gpg --verify dist/wallpcore-manager_1.2.2_amd64.deb.asc dist/wallpcore-manager_1.2.2_amd64.deb
+gpg --verify dist/wallpcore-manager_1.3.0_amd64.deb.asc dist/wallpcore-manager_1.3.0_amd64.deb
+gpg --verify dist/wallpcore-manager_1.3.0_x86_64.AppImage.asc dist/wallpcore-manager_1.3.0_x86_64.AppImage
 (cd dist && sha256sum -c SHA256SUMS && gpg --verify SHA256SUMS.asc SHA256SUMS)
 ```
 
@@ -247,10 +288,10 @@ gpg --verify dist/wallpcore-manager_1.2.2_amd64.deb.asc dist/wallpcore-manager_1
 ## Migração do Wpcore 1.0.0 (Electron)
 
 O app antigo usava a mesma extensão (`wpcore-video@wpcore`, v6) e reinstalava a versão dele
-a cada login via autostart. O V1.2 usa a extensão v9 embutida; para evitar conflito:
+a cada login via autostart. O V1.3 usa a extensão v9 embutida; para evitar conflito:
 
 ```bash
-# remove o pacote antigo (precisa de sudo; o desinstalador do V1.2 não toca nele sozinho)
+# remove o pacote antigo (precisa de sudo; o desinstalador do V1.3 não toca nele sozinho)
 sudo apt remove wpcore
 # remove restos do menu/launcher, se existirem
 sudo rm -f /usr/share/applications/wpcore.desktop
@@ -258,9 +299,9 @@ sudo rm -f /usr/share/applications/wpcore.desktop
 
 Os arquivos de usuário do app antigo (autostart, launcher `~/.local/bin/wpcore`,
 `~/.local/bin/wpcore-cli`, cópia antiga da extensão e AppImage) podem ser removidos com
-segurança; o V1.2 mantém apenas o bundle de `mpv` em `~/.local/share/wpcore/mpv` e o
+segurança; o V1.3 mantém apenas o bundle de `mpv` em `~/.local/share/wpcore/mpv` e o
 estado em `~/.local/share/wpcore/video-support`. A extensão antiga deve ser desinstalada
-com `gnome-extensions uninstall wpcore-video@wpcore` (ou apenas deixe o V1.2 sobrescrever
+com `gnome-extensions uninstall wpcore-video@wpcore` (ou apenas deixe o V1.3 sobrescrever
 e reativar a extensão no primeiro boot).
 
 ## Solução de problemas

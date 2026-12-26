@@ -1,4 +1,4 @@
-/* Wallpcore Manager V1.2 — interface (JS puro, sem dependências externas).
+/* Wallpcore Manager V1.3 — interface (JS puro, sem dependências externas).
    Conversa com o motor Rust via RPC (/rpc) e streaming (/file, /thumb). */
 (function () {
   'use strict';
@@ -1070,7 +1070,7 @@
     }
     renderRightControls();
     const brand = $('#brandBtn');
-    if (brand) brand.title = 'Wallpcore Manager V1.2';
+    if (brand) brand.title = 'Wallpcore Manager V1.3';
   }
 
   function renderRightControls() {
@@ -4932,7 +4932,7 @@
 
   // ------------------------------------------------------------------ AJUDA
   const README_TEXT = [
-    'Wallpcore Manager V1.2 — gerenciador de arquivos + wallpaper ao vivo',
+    'Wallpcore Manager V1.3 — gerenciador de arquivos + wallpaper ao vivo',
     '',
     '• Painel esquerdo: armazenamentos (discos, NVMe, SSD, HD, USB, SD card), locais rápidos, lixeira, rede local (pares P2P, FTP, SMB, WebDAV) e nuvem (Google Drive, OneDrive, Dropbox, Nextcloud/ownCloud e WebDAV pelo rclone embutido).',
     '• Abas: Imagens, Vídeos, Áudio, Documentos e Apps (.deb/.sh instaláveis; pacotes já instalados são ocultados).',
@@ -4952,7 +4952,7 @@
       return;
     }
     if (topic === 'update') {
-      openModal({ title: 'Verificar atualização', icon: 'refresh', size: 'narrow', bodyHtml: '<p style="font-size:.95rem;line-height:1.5">Você está usando o <strong>' + esc(app.name || 'Wallpcore Manager V1.2') + '</strong> versão <strong>' + esc(app.version || '1.2.2') + '</strong> (motor Rust + Tauri/WebKitGTK).</p><p class="hint">A verificação automática de novas versões pela internet ainda não está integrada. Atualizações são feitas reinstalando o pacote .deb mais recente — suas preferências em ~/.config/wallpcore são preservadas.</p>', footHtml: '<button type="button" class="btn accent-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>' });
+      openModal({ title: 'Verificar atualização', icon: 'refresh', size: 'narrow', bodyHtml: '<p style="font-size:.95rem;line-height:1.5">Você está usando o <strong>' + esc(app.name || 'Wallpcore Manager V1.3') + '</strong> versão <strong>' + esc(app.version || '1.3.0') + '</strong> (motor Rust + Tauri/WebKitGTK).</p><p class="hint">A verificação automática de novas versões pela internet ainda não está integrada. Atualizações são feitas reinstalando o pacote .deb mais recente — suas preferências em ~/.config/wallpcore são preservadas.</p>', footHtml: '<button type="button" class="btn accent-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>' });
       return;
     }
     if (topic === 'contribute') {
@@ -4963,7 +4963,7 @@
       const keys = Object.keys(caps);
       openModal({
         title: 'Sobre o Wallpcore', icon: 'logo', size: 'wide',
-        bodyHtml: '<div style="display:flex;gap:.8rem;align-items:center"><img src="/logo.svg" alt="" style="width:4rem;height:4rem;border-radius:10px"><div><div style="font-size:1.1rem;font-weight:700">' + esc(app.name || 'Wallpcore Manager V1.2') + '</div><div class="hint">Versão ' + esc(app.version || '1.2.2') + ' · ' + esc(app.id || 'com.wallpcore.manager') + ' · motor Rust (wpcore-core) + Tauri v2/WebKitGTK</div></div></div>' +
+        bodyHtml: '<div style="display:flex;gap:.8rem;align-items:center"><img src="/logo.svg" alt="" style="width:4rem;height:4rem;border-radius:10px"><div><div style="font-size:1.1rem;font-weight:700">' + esc(app.name || 'Wallpcore Manager V1.3') + '</div><div class="hint">Versão ' + esc(app.version || '1.3.0') + ' · ' + esc(app.id || 'com.wallpcore.manager') + ' · motor Rust (wpcore-core) + Tauri v2/WebKitGTK</div></div></div>' +
           '<div class="kv"><span class="k">Pasta de configuração</span><span class="v">' + esc(app.configDir || '') + '</span><span class="k">Pasta de dados</span><span class="v">' + esc(app.dataDir || '') + '</span><span class="k">Cache</span><span class="v">' + esc(app.cacheDir || '') + '</span><span class="k">Pasta pessoal</span><span class="v">' + esc(app.home || '') + '</span></div>' +
           '<div><div class="hint" style="margin-bottom:.3rem">Recursos detectados no sistema</div><div class="chips-row">' + keys.map((k) => '<span class="chip' + '" style="display:inline-flex;align-items:center;gap:.25rem;padding:.2rem .5rem;border:1px solid var(--border-color);border-radius:99px;font-size:.76rem">' + ic(caps[k] ? 'check' : 'close') + esc(k) + '</span>').join('') + '</div></div>' +
           '<div class="hint">Inspirado no visual do Livecore Studio (Modelo Inspiração). Mantenedor: Flavio Tiago Solai &lt;solai_music@hotmail.com&gt;.</div>',

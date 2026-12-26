@@ -1,4 +1,4 @@
-# Arquitetura — Wallpcore Manager V1.2
+# Arquitetura — Wallpcore Manager V1.3
 
 ## Visão geral
 
@@ -67,7 +67,7 @@ Motor sem dependência de UI:
   direito, barra de status, modais, menu de contexto).
 - `styles.css` — tokens de tema (incluindo `--head-h` para alinhar as divisórias das abas aos
   painéis, e `--win-alpha`/variáveis `rgba` para a janela translúcida), layout, componentes,
-  estilos V1.2 (prévia/tela cheia), `content-visibility` nos cartões.
+  estilos V1.3 (prévia/tela cheia), `content-visibility` nos cartões.
 - `icons.js` — 108 ícones SVG minimalistas (stroke 1.85) + helper `ic(name)`, usados como
   fallback; nomes personalizáveis por configuração (`iconOverrides` / `labelOverrides`).
 - `app.js` — IIFE único em JS puro (sem build/npm), estado `U` e renderização imperativa.
@@ -151,7 +151,15 @@ A UI é servida pelo bridge e também embutida no binário; não há bundler.
 
 - `packaging/build-deb.sh` compila release, monta a árvore Debian em diretório temporário
   (incluindo o rclone embutido em `/opt/wallpcore-manager/rclone` e o respectivo copyright),
-  gera `dist/wallpcore-manager_1.2.2_amd64.deb`, assina com GPG (`.asc`), exporta a chave
-  pública para `keys/` e gera `dist/SHA256SUMS` + `.asc`.
-- `postinst`/`postrm` atualizam caches de desktop e ícones.
+  gera `dist/wallpcore-manager_1.3.0_amd64.deb`, assina com GPG (`.asc`), exporta a chave
+  pública para `keys/` e gera `dist/SHA256SUMS` + `.asc`. O `.deb` usa as bibliotecas
+  compartilhadas do sistema declaradas em `Depends` (não empacota `.so`) e seus scripts
+  `postinst`/`postrm` apenas atualizam caches de menu/ícones — nunca removem/alteram
+  bibliotecas do sistema nem interferem na conta/shell do usuário.
+- `packaging/build-appimage.sh` gera `dist/wallpcore-manager_1.3.0_x86_64.AppImage`
+  autocontido (binário, rclone, WebKitGTK/processos auxiliares, glycin, GIO, gdk-pixbuf,
+  GStreamer, GTK 3, schemas GSettings e bibliotecas de usuário), deixando de fora apenas
+  glibc, libstdc++/libgcc_s e drivers de vídeo do sistema. O `AppRun` define o ambiente
+  dentro do próprio AppDir, grava caches apenas em `~/.cache/wallpcore-manager/appimage` e
+  não modifica bibliotecas, arquivos ou o shell do sistema.
 - A extensão GNOME é instalada no primeiro uso por usuário (não requer root).

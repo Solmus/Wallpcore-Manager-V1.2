@@ -1,8 +1,8 @@
 [package]
 name = "wpcore-manager"
-version = "1.2.2"
+version = "1.3.0"
 edition = "2021"
-description = "Wallpcore Manager V1.2 - gerenciador de arquivos e wallpapers (Tauri/WebKitGTK + motor Rust)"
+description = "Wallpcore Manager V1.3 - gerenciador de arquivos e wallpapers (Tauri/WebKitGTK + motor Rust)"
 license = "MIT"
 build = "build.rs"
 

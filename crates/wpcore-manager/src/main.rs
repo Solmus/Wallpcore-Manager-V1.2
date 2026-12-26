@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Wallpcore Manager V1.2 — binário principal.
+//! Wallpcore Manager V1.3 — binário principal.
 //!
 //! Sobe um bridge HTTP local (127.0.0.1, token aleatório) que serve a interface
 //! embutida e a API RPC do motor (`wpcore-core`), além das rotas P2P de par.
@@ -151,7 +151,7 @@ fn main() {
                 .parse()
                 .map_err(|e| -> Box<dyn std::error::Error> { format!("URL do bridge inválida: {e}").into() })?;
             let _window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(parsed))
-                .title("Wallpcore Manager V1.2")
+                .title("Wallpcore Manager V1.3")
                 .inner_size(1400.0, 880.0)
                 .min_inner_size(960.0, 600.0)
                 .transparent(true)
