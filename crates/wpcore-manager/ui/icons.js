@@ -7,6 +7,7 @@
     'panel-left': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
     'panel-right': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
     'menu': '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    'more-vertical': '<path d="M12 5v2M12 11v2M12 17v2"/>',
     'chevron-down': '<path d="M6 9l6 6 6-6"/>',
     'chevron-right': '<path d="M9 6l6 6-6 6"/>',
     'chevron-left': '<path d="M15 6l-6 6 6 6"/>',
@@ -133,6 +134,7 @@
     'arrow-down': '<path d="M12 5v14M6 13l6 6 6-6"/>',
     'folder-eye': '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v4.5"/><path d="M3 9v8a2 2 0 0 0 2 2h7"/><path d="M14 17.5s1.8-3 4.8-3 4.8 3 4.8 3-1.8 3-4.8 3-4.8-3-4.8-3z"/><circle cx="18.8" cy="17.5" r="1.2"/>',
     'folder-out': '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h8M15 10l3 3-3 3"/>',
+    'brush-window': '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 8h18"/><path d="M15.8 10.6l2.2 2.2-4.8 4.8-2.9.7.7-2.9z"/>',
     'palette': '<path d="M12 3a9 9 0 0 0 0 18h1.5a2 2 0 0 0 1.5-3.2 1.6 1.6 0 0 1 1.3-2.6H19a2 2 0 0 0 2-2.1A9 9 0 0 0 12 3z"/><circle cx="7.7" cy="11.2" r="1"/><circle cx="10.2" cy="7.5" r="1"/><circle cx="14.2" cy="7.3" r="1"/><circle cx="17" cy="10.3" r="1"/>',
     'terminal': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/>',
     'file-text': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 12h6M9 15h6M9 18h4"/>',
@@ -157,7 +159,7 @@
     'fullscreen','zoom-in','zoom-out','scale','sun','moon','sort','grid','list','both','text','edit','rename',
     'copy','cut','paste','duplicate','delete','move','open','export','import','refresh','exit','menu','panel-left',
     'panel-right','plus','minus','close','check','chevron-down','chevron-left','chevron-right','chevron-up','arrow-up','arrow-right',
-    'more','dot','send','extract','hash','fullscreen-exit','logo','arrow-left','arrow-down','folder-eye','folder-out','palette',
+    'more','dot','send','extract','hash','fullscreen-exit','logo','arrow-left','arrow-down','folder-eye','folder-out','palette','more-vertical','brush-window',
     'terminal','file-text','file-code','file-json','file-pdf','file-sheet','file-slides','file-shell','file-config','file-font','package','book'
   ];
 

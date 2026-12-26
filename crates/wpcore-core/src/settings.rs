@@ -119,6 +119,18 @@ pub struct Settings {
     pub ui_scale: f64,
     pub display_mode: String, // both | icons | text
     pub icons_filled: bool,
+    /// Cor personalizada dos ícones/botões (hex/rgb); vazio = acompanha a paleta.
+    pub icon_color: String,
+    /// Cor personalizada de fundo da interface (hex/rgb); vazio = padrão do tema.
+    pub bg_color: String,
+
+    /// Janela translúcida com fundo do desktop visível e blur opcional (extensão GNOME).
+    pub window_transparent: bool,
+    pub window_opacity: f64,
+    pub window_blur: bool,
+    pub window_blur_radius: u32,
+    /// Usa os ícones do tema do GNOME (via /theme-icon) com fallback nos SVGs embutidos.
+    pub system_icons: bool,
 
     pub show_left: bool,
     pub show_right: bool,
@@ -180,12 +192,19 @@ impl Default for Settings {
     fn default() -> Self {
         let home = util::home();
         Self {
-            theme: "dark".into(),
+            theme: "light".into(),
             accent: "red".into(),
             view_mode: "grid".into(),
             ui_scale: 1.0,
             display_mode: "both".into(),
             icons_filled: false,
+            icon_color: String::new(),
+            bg_color: String::new(),
+            window_transparent: false,
+            window_opacity: 0.86,
+            window_blur: true,
+            window_blur_radius: 32,
+            system_icons: false,
             show_left: true,
             show_right: true,
             show_menubar: true,
@@ -218,12 +237,7 @@ impl Default for Settings {
             monitors: Vec::new(),
             apply_mode: "all".into(),
             slideshow: Slideshow::default(),
-            folders: vec![
-                home.join("Imagens").to_string_lossy().to_string(),
-                home.join("Pictures").to_string_lossy().to_string(),
-                home.join("Vídeos").to_string_lossy().to_string(),
-                home.join("Videos").to_string_lossy().to_string(),
-            ],
+            folders: default_folders(&home),
             last_dir: home.to_string_lossy().to_string(),
             favorites: Vec::new(),
             left_items: Vec::new(),
@@ -240,6 +254,29 @@ impl Default for Settings {
             convert_resolution: "original".into(),
         }
     }
+}
+
+fn default_folders(home: &std::path::Path) -> Vec<String> {
+    let mut folders: Vec<String> = Vec::new();
+    let mut add = |path: std::path::PathBuf| {
+        let s = path.to_string_lossy().to_string();
+        if !s.is_empty() && !folders.contains(&s) {
+            folders.push(s);
+        }
+    };
+    // Usa as pastas localizadas do GNOME (user-dirs.dirs) primeiro.
+    for key in ["XDG_PICTURES_DIR", "XDG_VIDEOS_DIR"] {
+        if let Some(path) = crate::gnome::user_dir(key) {
+            add(path);
+        }
+    }
+    for sub in ["Imagens", "Pictures", "Vídeos", "Videos"] {
+        let candidate = home.join(sub);
+        if candidate.is_dir() {
+            add(candidate);
+        }
+    }
+    folders
 }
 
 fn default_shortcuts() -> Vec<Shortcut> {

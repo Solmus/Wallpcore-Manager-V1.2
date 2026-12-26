@@ -8,6 +8,7 @@ pub mod apps;
 pub mod archive;
 pub mod convert;
 pub mod files;
+pub mod gnome;
 pub mod media;
 pub mod monitors;
 pub mod net;

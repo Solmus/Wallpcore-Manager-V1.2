@@ -9,7 +9,7 @@ use wpcore_core::convert::{self, ConvertPlan, VideoOptions};
 use wpcore_core::net::{self, Peer};
 use wpcore_core::settings::{self, Settings};
 use wpcore_core::util;
-use wpcore_core::{apps, archive, files, media, monitors, storage, trash, wallpaper};
+use wpcore_core::{apps, archive, files, gnome, media, monitors, storage, trash, wallpaper};
 
 use crate::state::{AppState, Job};
 
@@ -57,6 +57,7 @@ pub async fn dispatch(state: Arc<AppState>, method: &str, params: Value) -> Resu
             Ok(json!({"ok": true}))
         }
         "env.detect" => Ok(wallpaper::detect_environment()),
+        "gnome.detect" => Ok(gnome::detect()),
         "battery.status" => battery_status(),
         "settings.get" => {
             let settings = state.settings.lock().unwrap().clone();
@@ -67,6 +68,12 @@ pub async fn dispatch(state: Arc<AppState>, method: &str, params: Value) -> Resu
             let mut guard = state.settings.lock().unwrap();
             *guard = Settings::default();
             let _ = settings::save(&guard);
+            wallpaper::write_manager_visuals(
+                guard.window_transparent,
+                guard.window_blur,
+                guard.window_blur_radius,
+                guard.window_opacity,
+            );
             to_value(guard.clone())
         }
         "template.export" => template_export(&state),
@@ -75,6 +82,13 @@ pub async fn dispatch(state: Arc<AppState>, method: &str, params: Value) -> Resu
 
         "storages.list" => Ok(json!({"storages": storage::list_storages()})),
         "places.list" => Ok(json!({"places": storage::list_places(), "home": util::home()})),
+        "storage.mount" => {
+            let uri = req_s(&params, "uri")?;
+            let path = tokio::task::spawn_blocking(move || storage::mount_uri(&uri))
+                .await
+                .map_err(|e| e.to_string())??;
+            Ok(json!({"ok": true, "path": path, "message": "Dispositivo montado"}))
+        }
 
         "dir.list" => dir_list(&state, &params).await,
         "dir.counts" => {
@@ -308,6 +322,17 @@ fn settings_patch(state: &Arc<AppState>, params: &Value) -> Result<Value, String
     settings::save(&guard)?;
     let updated = guard.clone();
     drop(guard);
+    let touches_window = ["windowTransparent", "windowBlur", "windowBlurRadius", "windowOpacity"]
+        .iter()
+        .any(|k| patch.get(*k).is_some());
+    if touches_window {
+        wallpaper::write_manager_visuals(
+            updated.window_transparent,
+            updated.window_blur,
+            updated.window_blur_radius,
+            updated.window_opacity,
+        );
+    }
     if patch.get("peer").is_some() || patch.get("peerRoot").is_some() {
         sync_discovery(state, &updated);
     }
@@ -343,6 +368,11 @@ fn template_export(state: &Arc<AppState>) -> Result<Value, String> {
 }
 
 fn dirs_downloads() -> Option<PathBuf> {
+    if let Some(dir) = gnome::user_dir("XDG_DOWNLOAD_DIR") {
+        if dir.is_dir() {
+            return Some(dir);
+        }
+    }
     let dir = util::home().join("Downloads");
     if dir.is_dir() { Some(dir) } else { None }
 }
@@ -1188,6 +1218,27 @@ async fn apps_install(params: &Value) -> Result<Value, String> {
 // Wallpaper
 // ---------------------------------------------------------------------------
 
+fn validate_video_wallpaper(path: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    if !p.is_file() {
+        return Err("Arquivo de vídeo não encontrado".into());
+    }
+    if util::which("ffprobe").is_none() {
+        return Ok(());
+    }
+    match media::probe(p) {
+        Ok(info) if info.width > 0 && info.height > 0 && !info.codec.is_empty() => Ok(()),
+        Ok(_) => Err(
+            "Arquivo de vídeo incompatível ou ainda não convertido (sem faixa de vídeo válida). Converta para MP4 (H.264) ou WebM e tente novamente."
+                .into(),
+        ),
+        Err(_) => Err(
+            "Arquivo de vídeo incompatível ou ainda não convertido. Converta para MP4 (H.264) ou WebM e tente novamente."
+                .into(),
+        ),
+    }
+}
+
 fn wallpaper_apply(state: &Arc<AppState>, params: &Value) -> Result<Value, String> {
     let path = req_s(params, "path")?;
     let kind = s(params, "kind").unwrap_or_else(|| {
@@ -1207,11 +1258,15 @@ fn wallpaper_apply(state: &Arc<AppState>, params: &Value) -> Result<Value, Strin
         let _ = settings::save(&guard);
     }
     if kind == "video" {
+        if let Err(message) = validate_video_wallpaper(&path) {
+            return Ok(json!({"ok": false, "message": message}));
+        }
         // Persiste o estado que a extensão lê ao iniciar o mpv.
         let (volume, muted) = wallpaper::read_audio();
         let guard = state.settings.lock().unwrap();
-        wallpaper::write_extension_state(&scale, guard.speed, &hwdec, &monitors);
+        let speed = guard.speed;
         drop(guard);
+        wallpaper::write_extension_state(&scale, speed, &hwdec, &monitors);
         let result = wallpaper::apply_video(&path, &scale, &hwdec, &monitors);
         let _ = wallpaper::set_audio(volume, muted);
         Ok(result)
@@ -1239,6 +1294,9 @@ fn network_status(state: &Arc<AppState>) -> Value {
         "discover": settings.peer.discover,
         "root": settings.peer_root,
         "ips": net::local_ipv4s(),
+        "primaryIp": net::primary_local_ipv4(),
+        "hostname": net::local_hostname(),
+        "mdns": net::mdns_hostname(),
         "discoveryPort": net::DISCOVERY_PORT,
     })
 }

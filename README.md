@@ -20,8 +20,16 @@ Gerenciador de arquivos + wallpapers para Linux (GNOME), com motor próprio em *
   resolução ou tamanho (asc/desc).
 - **Painel esquerdo** (retrátil, `Alt+F`):
   - Armazenamentos (discos, NVMe, HD, SSD, USB, sdcard) com uso em tempo real;
+  - **Celulares/tablets/câmeras via USB (MTP/PTP/AFC)** detectados automaticamente por
+    udev/GIO e exibidos na hora, mesmo antes de montar (ex.: Xiaomi/POCO, Samsung, iPhone).
+    A lista é atualizada automaticamente a cada 10 s (e ao focar a janela); ao conectar ou
+    remover um aparelho aparece um aviso. Clique no aparelho para montar via `gio`/`gvfs` e
+    abrir; no celular escolha **Transferir arquivos (MTP)** e desbloqueie a tela.
   - **Lixeira** com menu de contexto completo (restaurar, esvaziar, excluir permanente…);
-  - **Rede local** (dispositivo, FTP, SMB, WebDAV, criar conexão);
+  - **Rede local** (dispositivo, FTP, SMB, WebDAV, criar conexão). Botão direito em
+    FTP/SMB/WebDAV (ou em Criar) → **Como criar → Passo a passo**, com tutorial ilustrado
+    (servidor, IP, usuário/senha, firewall, teste e preenchimento no Wallpcore), além do
+    botão de ajuda dentro do diálogo de conexão;
   - **Nuvem** (Google Drive, OneDrive etc. via gvfs/links);
   - Locais, pastas adicionadas e marcadores.
   - Ícones e rótulos personalizáveis (botão direito em qualquer seção/item).
@@ -47,6 +55,14 @@ Gerenciador de arquivos + wallpapers para Linux (GNOME), com motor próprio em *
   (**Wallpcore Video Background**, D-Bus `org.gnome.Wpcore.Wallpaper`) + `mpv` embutido como processo filho.
 - A extensão é embutida no binário e instalada/atualizada em runtime em
   `~/.local/share/gnome-shell/extensions/wpcore-video@wpcore`.
+- **Estabilidade e blur da janela (extensão v9)**: mantém a correção de encerramento/troca
+  de vídeo (o ator da janela descartado pelo Mutter não é mais reposicionado — causa de
+  SIGSEGV no `gnome-shell`) e adiciona o **blur de fundo atrás da janela do gerenciador**:
+  um clone do fundo do desktop com `Shell.BlurEffect` é inserido atrás da janela translúcida
+  (`Wallpcore Manager`), configurável em tempo real por D-Bus (`SetManagerBlur`) e pelo
+  arquivo `~/.local/share/wpcore/video-support/manager.json`. Antes de aplicar, o app valida
+  o arquivo com `ffprobe` (precisa ter faixa de vídeo válida) e bloqueia o vídeo enquanto a
+  extensão em execução for anterior à v9, pedindo logout/login para carregar a versão nova.
 - **Primeiro boot/uso**: ao abrir pela primeira vez, o app instala a extensão embutida e a
   **ativa automaticamente**: usa `gnome-extensions enable` e, como garantia (inclusive em
   boot sem sessão gráfica), grava direto em `org.gnome.shell enabled-extensions`, remove o
@@ -79,8 +95,21 @@ Gerenciador de arquivos + wallpapers para Linux (GNOME), com motor próprio em *
 - **Atalhos**: `Alt+F` painel esquerdo, `Alt+Y` painel direito, `Alt+M` menubar,
   `F11` tela cheia, `Ctrl+Shift+K` janela de atalhos, `F1` Ajuda. Todos reconfiguráveis.
 - Temas claro/escuro, escala de interface (80–150%), cor de destaque, ícones preenchidos.
+- **Janela translúcida com blur** (Configurações → *Aparência da janela…*): liga/desliga a
+  transparência, ajusta a opacidade do fundo (35–100%), o raio do blur (8–96 px) e o uso de
+  ícones do sistema. A janela Tauri é criada com fundo transparente; os painéis usam vidro
+  fosco em CSS e a extensão GNOME v9 aplica o blur real atrás da janela (pode ser combinado
+  com o *Blur my Shell*).
+- **Ícones e pastas do GNOME**: a UI usa os ícones do tema atual (WhiteSur, Adwaita, Yaru…)
+  via rota `/theme-icon` com cache e fallback automático para os SVGs embutidos (desativável
+  em *Aparência da janela*). As pastas padrão respeitam `~/.config/user-dirs.dirs`
+  (Imagens, Vídeos, Documentos, Downloads, Músicas, Área de trabalho).
+- **Leveza**: ícones e pastas reaproveitam o tema do GNOME (menos SVGs renderizados), a
+  grade usa `content-visibility`, o polling foi reduzido (rede 8 s, armazenamentos 10 s,
+  pausa 20 s) e o perfil release usa LTO/strip.
 - Exportar/importar modelo de configuração (JSON) e backup/restauração completos.
-- Integração com o tema do sistema e janela nativa quando compilado com Tauri.
+- Integração com o tema do sistema (ícones, pastas e cor de destaque do GNOME) e janela
+  nativa translúcida quando compilado com Tauri.
 
 ## Estrutura do projeto
 
@@ -113,7 +142,7 @@ sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
 
 ```bash
 source ~/.local/bin/livecore-build-env   # se existir no seu ambiente
-cargo build --release                    # target/release/wallpcore-manager (~11 MB)
+cargo build --release                    # target/release/wallpcore-manager (~12 MB)
 ```
 
 A UI é estática e embutida com `include_str!`/`include_bytes!`: após alterar arquivos em
@@ -166,8 +195,26 @@ gpg --verify dist/wallpcore-manager_1.2.0_amd64.deb.asc dist/wallpcore-manager_1
 
 - **Vídeo no GNOME**: a extensão usa a camada de fundo do Shell e `org.gnome.Shell.Eval`
   pode estar desabilitado em algumas versões/distros; o app tenta a extensão primeiro e
-  reporta o estado na Ajuda/Diagnóstico. Após atualizar a extensão pode ser necessário
-  encerrar e reabrir a sessão GNOME.
+  reporta o estado na Ajuda/Diagnóstico. Após atualizar a extensão (v9) é necessário encerrar
+  e reabrir a sessão GNOME (logout/login) para que o Shell carregue o código novo; até lá o
+  app recusa aplicar vídeo com uma mensagem explicativa, em vez de arriscar a sessão.
+- **Dispositivos MTP/PTP/AFC (celulares, câmeras, iPhone)**: dependem do `gvfs`/`gio` e dos
+  monitores `gvfs-mtp-volume-monitor`, `gvfs-gphoto2-volume-monitor` e
+  `gvfs-afc-volume-monitor` (pacote `gvfs-backends`). O aparelho precisa estar desbloqueado e
+  no modo **Transferir arquivos (MTP)**; em modo apenas carga o Wallpcore mostra o dispositivo
+  com a instrução para ativar o MTP. A montagem usa `gio mount` e a pasta aparece em
+  `/run/user/<uid>/gvfs/`.
+- **Conteúdo do tutorial dinâmico**: o tutorial de FTP/SMB/Peer mostra o IP local e o nome
+  mDNS (`<hostname>.local`) detectados no momento (`network.status.primaryIp`/`hostname`/`mdns`),
+  com botões para copiar, em vez de usar apenas exemplos fixos.
+- **FTPS com IP dinâmico**: o Wallpcore inclui `setup-ftps-dynamic.sh` (também em
+  `/usr/share/wallpcore-manager/` no `.deb`). `sudo setup-ftps-dynamic.sh --install` instala o
+  `vsftpd` se faltar, ativa FTP+FTPS com certificado autoassinado contendo o IP atual +
+  `<hostname>.local`, libera portas no UFW se estiver ativo e instala um gatilho do
+  NetworkManager/systemd que regenera o certificado e reinicia o `vsftpd` quando o IP muda.
+  Use `--only-ftps` para bloquear o FTP simples ou `--status` para ver IP, certificado e
+  serviço. Para conexão estável, use `<hostname>.local` se o cliente resolver mDNS; caso
+  contrário, o tutorial do app exibe o IP atual para copiar.
 - O GNOME aplica o **mesmo papel de parede a todos os workspaces**; vídeo é suportado por
   monitor (seleção de monitores no painel Aplicação).
 - **Rede local**: senha trafega em texto claro na LAN (sem TLS); use apenas em rede confiável.
@@ -183,7 +230,7 @@ gpg --verify dist/wallpcore-manager_1.2.0_amd64.deb.asc dist/wallpcore-manager_1
 ## Migração do Wpcore 1.0.0 (Electron)
 
 O app antigo usava a mesma extensão (`wpcore-video@wpcore`, v6) e reinstalava a versão dele
-a cada login via autostart. Para evitar conflito:
+a cada login via autostart. O V1.2 usa a extensão v9 embutida; para evitar conflito:
 
 ```bash
 # remove o pacote antigo (precisa de sudo; o desinstalador do V1.2 não toca nele sozinho)
@@ -203,5 +250,8 @@ e reativar a extensão no primeiro boot).
 
 - Ver estado do bridge: `curl` no endpoint `/rpc?token=...` com header `X-Wpcore-Token`.
 - Logs de desenvolvimento: `WPCORE_BRIDGE_DEBUG=1 ./wallpcore-manager --bridge-only`.
-- Configurações em `~/.config/wallpcore-manager/settings.json` (ou diretório XDG do app);
-  miniaturas em cache `~/.cache/wallpcore-manager/thumbs`.
+- Configurações em `~/.config/wpcore-manager/settings.json` (ou diretório XDG do app);
+  miniaturas em cache `~/.cache/wpcore-manager/thumbs`.
+- Aparência da janela/blur: `~/.local/share/wpcore/video-support/manager.json` (escrito pelo
+  app e monitorado pela extensão `wpcore-video@wpcore`); o tema de ícones e as pastas XDG
+  vêm do GNOME (`gsettings`, `~/.config/user-dirs.dirs`).

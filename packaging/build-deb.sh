@@ -60,6 +60,8 @@ cp -f "${ROOT}/crates/wpcore-manager/resources/extension/metadata.json" \
   "${PKG}/usr/share/wallpcore-manager/extension/wpcore-video@wpcore/metadata.json"
 cp -f "${ROOT}/crates/wpcore-manager/resources/extension/extension.js" \
   "${PKG}/usr/share/wallpcore-manager/extension/wpcore-video@wpcore/extension.js"
+install -m 0755 "${ROOT}/packaging/setup-ftps-dynamic.sh" \
+  "${PKG}/usr/share/wallpcore-manager/setup-ftps-dynamic.sh"
 
 cat > "${PKG}/usr/share/applications/${APP}.desktop" <<EOF
 [Desktop Entry]
@@ -96,8 +98,8 @@ cat > "${PKG}/usr/share/metainfo/com.wallpcore.manager.metainfo.xml" <<EOF
   <launchable type="desktop-id">${APP}.desktop</launchable>
   <provides><binary>${APP}</binary></provides>
   <releases>
-    <release version="${VERSION}" date="2026-12-21">
-      <description><p>Motor Rust (wpcore-core + Tauri/WebKitGTK) com nova interface V1.2.</p></description>
+    <release version="${VERSION}" date="2026-12-22">
+      <description><p>Motor Rust (wpcore-core + Tauri/WebKitGTK) com interface V1.2, extensão GNOME v9 (vídeo e blur da janela), janela translúcida com blur, ícones/pastas do tema do GNOME, detecção automática de dispositivos USB/MTP e tutoriais passo a passo de conexões FTP/SMB/WebDAV.</p></description>
     </release>
   </releases>
   <content_rating type="oars-1.1"/>

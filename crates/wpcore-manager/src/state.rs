@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Instant;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -30,9 +29,6 @@ pub struct AppState {
     pub discovery: Mutex<Discovery>,
     pub manual_peers: Mutex<Vec<Peer>>,
     pub peer_passwords: Mutex<HashMap<String, String>>,
-    pub started: Instant,
-    /// Quando definido, os downloads/sincronizações ficam disponíveis só em memória.
-    pub clipboard: Mutex<Vec<Value>>,
     /// Resultado da instalação/ativação da extensão de vídeo no boot do app.
     pub support_info: Mutex<Value>,
 }
@@ -48,8 +44,6 @@ impl AppState {
             discovery: Mutex::new(discovery),
             manual_peers: Mutex::new(Vec::new()),
             peer_passwords: Mutex::new(HashMap::new()),
-            started: Instant::now(),
-            clipboard: Mutex::new(Vec::new()),
             support_info: Mutex::new(Value::Null),
         }
     }

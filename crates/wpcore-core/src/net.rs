@@ -42,6 +42,46 @@ pub fn local_ipv4s() -> Vec<String> {
     out
 }
 
+/// IPv4 da interface usada para alcançar a internet/rede local (rota padrão).
+pub fn primary_local_ipv4() -> String {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(SocketAddr::V4(addr)) = sock.local_addr() {
+                if !addr.ip().is_loopback() {
+                    return addr.ip().to_string();
+                }
+            }
+        }
+    }
+    local_ipv4s().into_iter().next().unwrap_or_default()
+}
+
+/// Nome do computador (ex.: "Gamer").
+pub fn local_hostname() -> String {
+    let raw = std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .unwrap_or_default();
+    raw.split_whitespace().next().unwrap_or("").to_string()
+}
+
+/// Nome mDNS/Avahi do PC (ex.: "gamer.local"), estável mesmo se o IP mudar.
+pub fn mdns_hostname() -> String {
+    let host = local_hostname().to_lowercase();
+    let clean: String = host
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+        .collect();
+    let clean = clean.trim_matches('-').to_string();
+    if clean.is_empty() {
+        String::new()
+    } else {
+        format!("{clean}.local")
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Peer {

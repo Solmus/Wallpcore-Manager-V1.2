@@ -92,6 +92,10 @@ fn main() {
     let state = Arc::new(AppState::new(token.clone(), port, settings, discovery));
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
+        // Bridge local leve: 2 workers bastam para HTTP/RPC; tarefas pesadas usam
+        // o pool de bloqueio sob demanda, reduzindo threads e memória em repouso.
+        .worker_threads(2)
+        .max_blocking_threads(24)
         .enable_all()
         .build()
     {
@@ -118,6 +122,15 @@ fn main() {
     // Primeiro boot/uso: instala e ativa automaticamente a extensão de vídeo do GNOME.
     let support = wallpaper::install_video_support(EXT_METADATA, EXT_JS);
     *state.support_info.lock().unwrap() = support.clone();
+    {
+        let current = state.settings.lock().unwrap();
+        wallpaper::write_manager_visuals(
+            current.window_transparent,
+            current.window_blur,
+            current.window_blur_radius,
+            current.window_opacity,
+        );
+    }
     if std::env::var("WPCORE_BRIDGE_DEBUG").is_ok() {
         eprintln!("[wallpcore] suporte de vídeo: {support}");
     }
@@ -141,6 +154,7 @@ fn main() {
                 .title("Wallpcore Manager V1.2")
                 .inner_size(1400.0, 880.0)
                 .min_inner_size(960.0, 600.0)
+                .transparent(true)
                 .center()
                 .build()
                 .map_err(|e| -> Box<dyn std::error::Error> { format!("não foi possível abrir a janela: {e}").into() })?;

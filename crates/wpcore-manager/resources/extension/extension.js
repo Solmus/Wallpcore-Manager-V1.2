@@ -3,6 +3,7 @@ import GLib from "gi://GLib";
 import Clutter from "gi://Clutter";
 import Cogl from "gi://Cogl";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
+import * as Shell from "gi://Shell";
 import {Extension} from "resource:///org/gnome/shell/extensions/extension.js";
 
 const IFACE_XML = `
@@ -26,6 +27,10 @@ const IFACE_XML = `
     </method>
     <method name="SetMonitors">
       <arg type="s" name="indices" direction="in"/>
+    </method>
+    <method name="SetManagerBlur">
+      <arg type="b" name="enabled" direction="in"/>
+      <arg type="i" name="radius" direction="in"/>
     </method>
     <method name="StopVideo"/>
     <method name="GetStatus">
@@ -141,6 +146,8 @@ export default class WpcoreVideoExtension extends Extension {
     this._mapId = null;
     this._window = null;
     this._windowActor = null;
+    this._actorAlive = false;
+    this._lastError = null;
     this._wrappers = [];
     this._blackouts = [];
     this._renderW = 0;
@@ -153,6 +160,17 @@ export default class WpcoreVideoExtension extends Extension {
     this._hwdec = this._loadHwdec();
     this._monitorIndices = this._loadMonitors();
     this._waitingFirstFrame = false;
+
+    // Blur de fundo da janela do Wallpcore Manager (vidro fosco).
+    this._managerWindows = new Map();
+    this._managerBlur = false;
+    this._managerBlurRadius = 32;
+    this._managerMapId = null;
+    this._managerMonitor = null;
+    this._managerMonitorId = 0;
+    this._managerConfigTimerId = 0;
+    this._loadManagerConfig();
+    this._startManagerBlurWatch();
 
     const nodeInfo = Gio.DBusNodeInfo.new_for_xml(IFACE_XML);
     this._impl = Gio.DBusExportedObject.wrapJSObject(nodeInfo.interfaces[0], this);
@@ -199,8 +217,7 @@ export default class WpcoreVideoExtension extends Extension {
           speed: this._speed,
           hwdec: this._hwdec,
           monitors: this._monitorIndices
-        }),
-        -1
+        })
       );
     } catch (e) {
       log("wpcore: nao foi possivel salvar as preferencias: " + e.message);
@@ -243,6 +260,14 @@ export default class WpcoreVideoExtension extends Extension {
     }
   }
 
+  SetManagerBlur(enabled, radius) {
+    this._managerBlur = Boolean(enabled);
+    const r = Number(radius);
+    if (Number.isFinite(r) && r > 0)
+      this._managerBlurRadius = Math.max(8, Math.min(96, Math.round(r)));
+    this._refreshManagerBlur(true);
+  }
+
   SetScaleMode(mode) {
     this._scaleMode = normalizeScaleMode(mode);
     this._saveState();
@@ -260,8 +285,11 @@ export default class WpcoreVideoExtension extends Extension {
 
   GetStatus() {
     return JSON.stringify({
+      version: 9,
+      managerBlur: Boolean(this._managerBlur),
       path: this._videoPath,
       playing: Boolean(this._mpv),
+      error: this._lastError,
       scaleMode: this._scaleMode,
       speed: this._speed,
       sourceWidth: this._sourceW,
@@ -313,8 +341,13 @@ export default class WpcoreVideoExtension extends Extension {
       this._mpvPid = null;
       try { proc.force_exit(); } catch (e) {}
     }
+    this._mpvPid = null;
 
-    this._restoreWindowActor();
+    // A janela do mpv está sendo encerrada junto com o processo: não tentar
+    // reposicionar/reparentar o ator (ele pode já estar descartado pelo
+    // Mutter, o que derrubava o gnome-shell em SIGSEGV). Apenas soltamos as
+    // referências e desconectamos os sinais.
+    this._forgetWindow();
 
     if (this._socketPath) {
       try {
@@ -331,8 +364,280 @@ export default class WpcoreVideoExtension extends Extension {
     this._waitingFirstFrame = false;
   }
 
+  // ---------- blur da janela do gerenciador (vidro fosco) ----------
+
+  _managerConfigPath() {
+    return GLib.build_filenamev([
+      GLib.get_user_data_dir(),
+      "wpcore",
+      "video-support",
+      "manager.json"
+    ]);
+  }
+
+  _loadManagerConfig() {
+    let data = {};
+    try {
+      const [ok, contents] = GLib.file_get_contents(this._managerConfigPath());
+      if (ok) data = JSON.parse(new TextDecoder().decode(contents)) || {};
+    } catch (e) {
+      // Sem arquivo: blur desativado por padrão.
+    }
+    this._managerBlur = data.transparent === true && data.blur === true;
+    const radius = Number(data.radius);
+    this._managerBlurRadius = Number.isFinite(radius)
+      ? Math.max(8, Math.min(96, Math.round(radius)))
+      : 32;
+    this._refreshManagerBlur(true);
+  }
+
+  _startManagerBlurWatch() {
+    if (!this._managerMapId) {
+      this._managerMapId = global.window_manager.connect("map", (_wm, actor) => {
+        try {
+          const metaWindow = actor.get_meta_window();
+          if (metaWindow) this._onManagerWindowMapped(metaWindow, actor);
+        } catch (e) {}
+      });
+    }
+    try {
+      for (const actor of global.get_window_actors()) {
+        const metaWindow = actor.get_meta_window();
+        if (metaWindow) this._onManagerWindowMapped(metaWindow, actor);
+      }
+    } catch (e) {}
+
+    try {
+      const dir = GLib.build_filenamev([
+        GLib.get_user_data_dir(),
+        "wpcore",
+        "video-support"
+      ]);
+      const monitor = Gio.File.new_for_path(dir).monitor_directory(Gio.FileMonitorFlags.NONE, null);
+      this._managerMonitor = monitor;
+      this._managerMonitorId = monitor.connect("changed", () => {
+        if (this._managerConfigTimerId) return;
+        this._managerConfigTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+          this._managerConfigTimerId = 0;
+          this._loadManagerConfig();
+          return GLib.SOURCE_REMOVE;
+        });
+      });
+    } catch (e) {
+      // Sem monitor de arquivo: o D-Bus SetManagerBlur ainda aplica em tempo real.
+    }
+  }
+
+  _isManagerWindow(metaWindow) {
+    if (!metaWindow) return false;
+    try {
+      const title = String(metaWindow.get_title() || "");
+      if (title.toLowerCase().includes("wallpcore manager")) return true;
+      const wmClass = String(metaWindow.get_wm_class() || "");
+      let appId = "";
+      try { appId = String(metaWindow.get_gtk_application_id() || ""); } catch (e) {}
+      const hay = (wmClass + " " + appId).toLowerCase();
+      return hay.includes("wallpcore-manager") || hay.includes("com.wallpcore.manager");
+    } catch (e) {
+      return false;
+    }
+  }
+
+  _onManagerWindowMapped(metaWindow, actor) {
+    if (!this._isManagerWindow(metaWindow)) return;
+    if (!actor) {
+      try { actor = metaWindow.get_compositor_private(); } catch (e) { actor = null; }
+    }
+    if (!actor) return;
+    if (this._managerWindows.has(metaWindow)) {
+      this._applyManagerWindow(metaWindow);
+      return;
+    }
+    const record = {
+      metaWindow,
+      actor,
+      backdrop: null,
+      clone: null,
+      effect: null,
+      alive: true,
+      signals: []
+    };
+    const connect = (obj, signal, fn) => {
+      try {
+        const id = obj.connect(signal, fn);
+        record.signals.push([obj, id]);
+      } catch (e) {}
+    };
+    connect(metaWindow, "size-changed", () => this._syncManagerBackdrop(record));
+    connect(metaWindow, "position-changed", () => this._syncManagerBackdrop(record));
+    connect(metaWindow, "notify::maximized-horizontally", () => this._syncManagerBackdrop(record));
+    connect(metaWindow, "notify::maximized-vertically", () => this._syncManagerBackdrop(record));
+    connect(metaWindow, "notify::fullscreen", () => this._syncManagerBackdrop(record));
+    connect(metaWindow, "notify::title", () => {
+      if (!this._isManagerWindow(metaWindow))
+        this._untrackManagerWindow(metaWindow);
+    });
+    connect(metaWindow, "unmanaging", () => this._untrackManagerWindow(metaWindow));
+    connect(actor, "destroy", () => this._untrackManagerWindow(metaWindow));
+    this._managerWindows.set(metaWindow, record);
+    this._applyManagerWindow(metaWindow);
+  }
+
+  _untrackManagerWindow(metaWindow) {
+    const record = this._managerWindows.get(metaWindow);
+    if (!record) return;
+    this._managerWindows.delete(metaWindow);
+    record.alive = false;
+    for (const [obj, id] of record.signals) {
+      try { obj.disconnect(id); } catch (e) {}
+    }
+    record.signals = [];
+    this._destroyManagerBackdrop(record);
+  }
+
+  _destroyManagerBackdrop(record) {
+    if (record.backdrop) {
+      try { record.backdrop.destroy(); } catch (e) {}
+    }
+    record.backdrop = null;
+    record.clone = null;
+    record.effect = null;
+  }
+
+  _applyManagerWindow(metaWindow) {
+    const record = this._managerWindows.get(metaWindow);
+    if (!record || !record.alive) return;
+    if (!this._managerBlur || !Shell.BlurEffect) {
+      this._destroyManagerBackdrop(record);
+      return;
+    }
+    if (!record.backdrop)
+      this._createManagerBackdrop(record);
+    this._syncManagerBackdrop(record);
+  }
+
+  _createManagerBackdrop(record) {
+    if (!record.alive || !Shell.BlurEffect) return;
+    const background = Main.layoutManager._backgroundGroup || global.window_group;
+    if (!background) return;
+    try {
+      const backdrop = new Clutter.Actor({
+        name: "wpcore-manager-blur",
+        reactive: false,
+        clip_to_allocation: true
+      });
+      const clone = new Clutter.Clone({source: background, reactive: false});
+      backdrop.add_child(clone);
+      let effect = null;
+      try {
+        effect = new Shell.BlurEffect({
+          name: "wpcore-manager-blur-effect",
+          radius: this._managerBlurRadius,
+          brightness: 1.0
+        });
+      } catch (e) {
+        effect = null;
+      }
+      if (effect) {
+        try {
+          backdrop.add_effect_with_name("wpcore-manager-blur-effect", effect);
+        } catch (e) {
+          try { backdrop.add_effect(effect); } catch (e2) { effect = null; }
+        }
+      }
+      if (!effect) {
+        try { backdrop.destroy(); } catch (e) {}
+        return;
+      }
+      record.actor.insert_child_at_index(backdrop, 0);
+      record.backdrop = backdrop;
+      record.clone = clone;
+      record.effect = effect;
+      this._syncManagerBackdrop(record);
+    } catch (e) {
+      this._destroyManagerBackdrop(record);
+    }
+  }
+
+  _syncManagerBackdrop(record) {
+    if (!record || !record.alive || !record.backdrop || !record.clone) return;
+    try {
+      const metaWindow = record.metaWindow;
+      if (!this._isManagerWindow(metaWindow)) {
+        this._untrackManagerWindow(metaWindow);
+        return;
+      }
+      if (record.effect) {
+        try { record.effect.radius = this._managerBlurRadius; } catch (e) {}
+      }
+      const frame = metaWindow.get_frame_rect();
+      let buffer = frame;
+      try { buffer = metaWindow.get_buffer_rect(); } catch (e) {}
+      const dx = frame.x - buffer.x;
+      const dy = frame.y - buffer.y;
+      const width = Math.max(1, frame.width);
+      const height = Math.max(1, frame.height);
+      const backdrop = record.backdrop;
+      backdrop.set_position(dx, dy);
+      backdrop.set_size(width, height);
+      // O clone do grupo de fundo usa coordenadas de palco: desloca o
+      // wallpaper para que o trecho visível corresponda à posição da janela.
+      record.clone.set_position(-frame.x, -frame.y);
+      if (typeof backdrop.set_clip === "function")
+        backdrop.set_clip(0, 0, width, height);
+    } catch (e) {}
+  }
+
+  _refreshManagerBlur(scanWindows) {
+    for (const metaWindow of [...this._managerWindows.keys()]) {
+      const record = this._managerWindows.get(metaWindow);
+      if (!record) continue;
+      if (!this._managerBlur) {
+        this._destroyManagerBackdrop(record);
+      } else if (!record.backdrop) {
+        this._createManagerBackdrop(record);
+      } else {
+        if (record.effect) {
+          try { record.effect.radius = this._managerBlurRadius; } catch (e) {}
+        }
+        this._syncManagerBackdrop(record);
+      }
+    }
+    if (scanWindows && this._managerBlur) {
+      try {
+        for (const actor of global.get_window_actors()) {
+          const metaWindow = actor.get_meta_window();
+          if (metaWindow && this._isManagerWindow(metaWindow))
+            this._onManagerWindowMapped(metaWindow, actor);
+        }
+      } catch (e) {}
+    }
+  }
+
+  _destroyManagerBlur() {
+    for (const metaWindow of [...this._managerWindows.keys()])
+      this._untrackManagerWindow(metaWindow);
+    if (this._managerMapId) {
+      try { global.window_manager.disconnect(this._managerMapId); } catch (e) {}
+      this._managerMapId = null;
+    }
+    if (this._managerConfigTimerId) {
+      GLib.source_remove(this._managerConfigTimerId);
+      this._managerConfigTimerId = 0;
+    }
+    if (this._managerMonitor) {
+      if (this._managerMonitorId) {
+        try { this._managerMonitor.disconnect(this._managerMonitorId); } catch (e) {}
+        this._managerMonitorId = 0;
+      }
+      try { this._managerMonitor.cancel(); } catch (e) {}
+      this._managerMonitor = null;
+    }
+  }
+
   disable() {
     this.StopVideo();
+    this._destroyManagerBlur();
     if (this._impl) {
       this._impl.unexport();
       this._impl = null;
@@ -353,6 +658,7 @@ export default class WpcoreVideoExtension extends Extension {
     }
 
     this._videoPath = path;
+    this._lastError = null;
     this._socketPath = GLib.build_filenamev([
       GLib.get_user_runtime_dir(),
       `wpcore-mpv-${GLib.uuid_string_random()}.sock`
@@ -411,6 +717,7 @@ export default class WpcoreVideoExtension extends Extension {
 
   _switchVideo(path) {
     this._videoPath = path;
+    this._lastError = null;
     this._sourceW = 0;
     this._sourceH = 0;
     if (this._revealTimerId) {
@@ -509,7 +816,12 @@ export default class WpcoreVideoExtension extends Extension {
 
     if (msg.event === "end-file" && msg.reason === "error") {
       this._waitingFirstFrame = false;
+      this._lastError = "Arquivo de vídeo incompatível ou não convertido";
+      log("wpcore: mpv nao conseguiu reproduzir o video: " + (this._videoPath || "?"));
       this._blackout(false);
+      // Fecha o player com segurança em vez de manter uma janela preta.
+      if (this._mpv) this.StopVideo();
+      return;
     }
 
     const params = msg.event === "property-change" && msg.name === "video-params"
@@ -554,13 +866,21 @@ export default class WpcoreVideoExtension extends Extension {
   }
 
   _attachWindow(metaWindow, actor) {
-    if (!metaWindow || this._windowActor === actor) return;
+    if (!metaWindow || !actor || this._windowActor === actor) return;
+    if (this._windowActor) this._forgetWindow();
+    if (metaWindow.unmanaging) return;
+
     this._window = metaWindow;
     this._windowActor = actor;
+    this._actorAlive = true;
 
     actor.connectObject("destroy", () => {
-      this._windowActor = null;
-      this._window = null;
+      if (this._windowActor === actor) {
+        this._actorAlive = false;
+        this._windowActor = null;
+        this._window = null;
+        this._destroyRenderers();
+      }
     }, this);
 
     try { metaWindow.unmaximize(); } catch (e) {}
@@ -574,40 +894,37 @@ export default class WpcoreVideoExtension extends Extension {
     if (typeof metaWindow.set_skip_pager === "function")
       metaWindow.set_skip_pager(true);
 
-    const parent = actor.get_parent();
-    if (parent) parent.remove_child(actor);
-    global.stage.add_child(actor);
-    global.stage.set_child_below_sibling(actor, null);
-    actor.opacity = 0;
+    try {
+      const parent = actor.get_parent();
+      if (parent) parent.remove_child(actor);
+      global.stage.add_child(actor);
+      global.stage.set_child_below_sibling(actor, null);
+      actor.opacity = 0;
+    } catch (e) {
+      log("wpcore: nao foi possivel preparar a janela do video: " + e.message);
+      this._forgetWindow();
+      return;
+    }
 
     metaWindow.connectObject("size-changed", () => this._queueWindowResize(), this);
     this._resizeWindow();
     this._renderIfReady();
   }
 
-  _restoreWindowActor() {
+  _forgetWindow() {
     if (this._mapId) {
-      global.window_manager.disconnectObject(this);
+      try { global.window_manager.disconnectObject(this); } catch (e) {}
       this._mapId = null;
     }
-    if (!this._windowActor) return;
-    const actor = this._windowActor;
-    const metaWindow = this._window;
-    this._windowActor = null;
-    actor.opacity = 255;
-    try { actor.disconnectObject(this); } catch (e) {}
-    if (metaWindow) {
-      if (typeof metaWindow.show_in_window_list === "function")
-        metaWindow.show_in_window_list();
-      else if (typeof metaWindow.set_skip_taskbar === "function")
-        metaWindow.set_skip_taskbar(false);
-      if (typeof metaWindow.set_skip_pager === "function")
-        metaWindow.set_skip_pager(false);
+    if (this._windowActor) {
+      try { this._windowActor.disconnectObject(this); } catch (e) {}
     }
-    const parent = actor.get_parent();
-    if (parent) parent.remove_child(actor);
-    global.window_group.add_child(actor);
+    if (this._window) {
+      try { this._window.disconnectObject(this); } catch (e) {}
+    }
+    this._windowActor = null;
     this._window = null;
+    this._actorAlive = false;
   }
 
   _queueWindowResize() {
@@ -620,7 +937,12 @@ export default class WpcoreVideoExtension extends Extension {
   }
 
   _resizeWindow() {
-    if (!this._window || this._window.unmanaging || !this._sourceW) return;
+    if (!this._actorAlive || !this._window || !this._windowActor) return;
+    try {
+      if (this._window.unmanaging || !this._sourceW) return;
+    } catch (e) {
+      return;
+    }
     const monitors = Main.layoutManager.monitors;
     [this._renderW, this._renderH] = getRenderSize(
       this._scaleMode,
@@ -628,12 +950,16 @@ export default class WpcoreVideoExtension extends Extension {
       this._sourceH,
       monitors
     );
-    this._window.move_resize_frame(true, 0, 0, this._renderW, this._renderH);
+    try {
+      this._window.move_resize_frame(true, 0, 0, this._renderW, this._renderH);
+    } catch (e) {
+      return;
+    }
     this._reapplyScaling();
   }
 
   _renderIfReady() {
-    if (!this._windowActor || !this._sourceW || !this._sourceH) return;
+    if (!this._actorAlive || !this._windowActor || !this._sourceW || !this._sourceH) return;
     if (!this._renderW || !this._renderH)
       this._resizeWindow();
     if (this._wrappers.length === 0)
@@ -644,7 +970,7 @@ export default class WpcoreVideoExtension extends Extension {
 
   _buildRenderers() {
     const group = Main.layoutManager._backgroundGroup || global.window_group;
-    if (!group || !this._windowActor) return;
+    if (!group || !this._windowActor || !this._actorAlive) return;
 
     for (const monitor of Main.layoutManager.monitors) {
       if (this._monitorIndices.length > 0 && !this._monitorIndices.includes(monitor.index))
@@ -669,36 +995,49 @@ export default class WpcoreVideoExtension extends Extension {
       group.add_child(blackout);
       group.set_child_above_sibling(blackout, null);
 
-      this._wrappers.push({wrapper, clone, monitor});
-      this._blackouts.push(blackout);
+      const wrapperItem = {wrapper, clone, monitor, alive: true};
+      wrapper.connect("destroy", () => { wrapperItem.alive = false; });
+      const blackoutItem = {actor: blackout, alive: true};
+      blackout.connect("destroy", () => { blackoutItem.alive = false; });
+      this._wrappers.push(wrapperItem);
+      this._blackouts.push(blackoutItem);
     }
     this._reapplyScaling();
   }
 
   _reapplyScaling() {
-    for (const {wrapper, clone, monitor} of this._wrappers) {
-      clone.set_size(this._renderW || this._sourceW, this._renderH || this._sourceH);
-      applyScaling(
-        wrapper,
-        this._scaleMode,
-        this._renderW || this._sourceW,
-        this._renderH || this._sourceH,
-        monitor
-      );
+    for (const item of this._wrappers) {
+      if (!item.alive) continue;
+      try {
+        item.clone.set_size(this._renderW || this._sourceW, this._renderH || this._sourceH);
+        applyScaling(
+          item.wrapper,
+          this._scaleMode,
+          this._renderW || this._sourceW,
+          this._renderH || this._sourceH,
+          item.monitor
+        );
+      } catch (e) {}
     }
   }
 
   _blackout(enabled) {
-    for (const actor of this._blackouts)
-      actor.opacity = enabled ? 255 : 0;
+    for (const item of this._blackouts) {
+      if (!item.alive) continue;
+      try { item.actor.opacity = enabled ? 255 : 0; } catch (e) {}
+    }
   }
 
   _destroyRenderers() {
-    for (const {wrapper} of this._wrappers) {
-      try { wrapper.destroy(); } catch (e) {}
+    for (const item of this._wrappers) {
+      if (!item.alive) continue;
+      item.alive = false;
+      try { item.wrapper.destroy(); } catch (e) {}
     }
-    for (const actor of this._blackouts) {
-      try { actor.destroy(); } catch (e) {}
+    for (const item of this._blackouts) {
+      if (!item.alive) continue;
+      item.alive = false;
+      try { item.actor.destroy(); } catch (e) {}
     }
     this._wrappers = [];
     this._blackouts = [];

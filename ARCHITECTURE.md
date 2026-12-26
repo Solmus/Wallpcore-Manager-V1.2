@@ -14,6 +14,7 @@
 │  Bridge axum (127.0.0.1, porta aleatória ou --port)                                   │
 │      ├── GET /, /app.js, /styles.css, /icons.js, /logo.svg  (include_str!/bytes!)     │
 │      ├── GET /thumb?path=&size=        miniaturas (cache em disco)                     │
+│      ├── GET /theme-icon?name=&size=   ícones do tema do GNOME (cache + fallback SVG)  │
 │      ├── GET /file?path=               streaming de mídia (Range)                      │
 │      ├── POST /rpc?token=              dezenas de métodos RPC                                 │
 │      └── Rotas P2P /peer/*             info, list, download, upload, mkdir (auth+token)│
@@ -34,9 +35,10 @@ Motor sem dependência de UI:
 | Módulo | Responsabilidade |
 |---|---|
 | `files.rs` | Listagem de diretórios, classificação por categoria/extensão (`images`, `videos`, `audio`, `documents`, `apps`), contagens, busca recursiva, propriedades, detecção de duplicatas, extensões de vídeo/imagem/áudio/documento |
-| `settings.rs` | Esquema de configurações persistido em JSON (tema, escala, painéis, colunas, ordenação, atalhos, overlays de ícone/rótulo, aceleração de hardware, bateria, monitores, peers, conversão) + `should_pause(...)` |
-| `wallpaper.rs` | Integração GNOME: `gsettings` (imagem), instalação/ativação automática da extensão `wpcore-video@wpcore` (primeiro boot: `gnome-extensions enable` + gsettings direto em `enabled-extensions`/`disabled-extensions`), chamadas D-Bus `org.gnome.Wpcore.Wallpaper`, gestão do processo `mpv` (hwdec, escala, monitores, pausa, áudio, moldura de vídeo) |
-| `storage.rs` | Montagens/volumes (lsblk/findmnt/udev), tipo de disco (NVMe, SSD, HD, USB, sdcard), espaço livre/ocupado, locais do usuário |
+| `settings.rs` | Esquema de configurações persistido em JSON (tema, escala, painéis, colunas, ordenação, atalhos, overlays de ícone/rótulo, janela translúcida/opacidade/blur/raio, ícones do sistema, aceleração de hardware, bateria, monitores, peers, conversão) + `should_pause(...)`; pastas padrão lidas de `user-dirs.dirs` |
+| `wallpaper.rs` | Integração GNOME: `gsettings` (imagem), instalação/ativação automática da extensão `wpcore-video@wpcore` v9 (primeiro boot: `gnome-extensions enable` + gsettings direto em `enabled-extensions`/`disabled-extensions`), escrita de `manager.json` + D-Bus `SetManagerBlur` (blur da janela), detecção de versão em execução (`GetStatus.version`), validação de vídeo com `ffprobe`, chamadas D-Bus `org.gnome.Wpcore.Wallpaper`, gestão do processo `mpv` (hwdec, escala, monitores, pausa, áudio, moldura de vídeo) |
+| `gnome.rs` | Tema GNOME: tema de ícones/GTK, esquema de cor, cor de destaque, fonte, pastas XDG localizadas (`user-dirs.dirs`), detecção de extensões (`wpcore`, `blur-my-shell`) e resolução de ícones freedesktop do tema instalado (`index.theme`, herança, cache em memória) usada por `/theme-icon` e `gnome.detect` |
+| `storage.rs` | Montagens/volumes (`lsblk`), tipo de disco (NVMe, SSD, HD, USB, sdcard), espaço livre/ocupado, locais do usuário; dispositivos portáteis MTP/PTP/AFC via `gio mount -li`, montagens `gvfs` e fallback por sysfs USB (smartphones/câmeras/iPhone), além de `mount_uri` para montar sob demanda |
 | `trash.rs` | Lixeira FreeDesktop (`~/.local/share/Trash`), listar, restaurar, excluir permanentemente, esvaziar, informações |
 | `media.rs` | `ffprobe` (resolução, duração, bitrate, codecs), miniaturas via `ffmpeg` + cache, captura de frame |
 | `convert.rs` | Conversão áudio (mp3/aac/flac + qualidade) e vídeo (mp4/mkv/webm/avi + VBR/CRF ou CBR + resolução), extração de áudio |
@@ -47,26 +49,33 @@ Motor sem dependência de UI:
 | `util.rs` | Helpers (which, cache/config dirs, tamanho humano, mtime, sanitização de nomes) |
 
 ### `wpcore-manager`
-- `main.rs`: inicialização (bridge + descoberta + extensão GNOME + janela Tauri ou
+- `main.rs`: inicialização (bridge + descoberta + extensão GNOME + sincronização do
+  `manager.json` de aparência da janela + janela Tauri transparente ou
   `--bridge-only`/`--headless`), CLI (`--port`, `--token`).
 - `state.rs`: `AppState` compartilhado (token, porta, settings, jobs, peers, discovery).
-- `server.rs`: rotas axum (estáticos, thumbnails, streaming de arquivo, P2P).
-- `rpc.rs`: dispatcher JSON-RPC-like com 68 métodos (`app.info`, `settings.get/patch`,
-  `dir.*`, `file.*`, `trash.*`, `storages.list`, `places.list`, `network.*`, `wallpaper.*`,
+- `server.rs`: rotas axum (estáticos, thumbnails, `/theme-icon`, streaming de arquivo, P2P).
+- `rpc.rs`: dispatcher JSON-RPC-like com ~70 métodos (`app.info`, `settings.get/patch`,
+  `dir.*`, `file.*`, `trash.*`, `storages.list`, `places.list`, `storage.mount`, `network.*`, `wallpaper.*`,
   `preview.probe`, `preview.capture`, `convert.*`, `archive.*`, `apps.*`, `jobs.*`,
   `shortcuts.save`, `template.export/import`, `backup.*`, `monitors.list`,
-  `workspaces.list`, `env.detect`, `battery.status`, `system.launch`, …).
+  `workspaces.list`, `env.detect`, `gnome.detect`, `battery.status`, `system.launch`, …).
+  `settings.patch`/`settings.reset` sincronizam o blur da janela quando os campos visuais mudam.
 
 ## Interface (`crates/wpcore-manager/ui`)
 
 - `index.html` — esqueleto (menubar, painel esquerdo, conteúdo com abas/grade, painel
   direito, barra de status, modais, menu de contexto).
-- `styles.css` — tokens de tema, layout, componentes, estilos V1.2 (prévia/tela cheia).
-- `icons.js` — 108 ícones SVG minimalistas (stroke 1.85) + helper `ic(name)`; nomes
-  personalizáveis por configuração (`iconOverrides` / `labelOverrides`).
+- `styles.css` — tokens de tema (incluindo `--head-h` para alinhar as divisórias das abas aos
+  painéis, e `--win-alpha`/variáveis `rgba` para a janela translúcida), layout, componentes,
+  estilos V1.2 (prévia/tela cheia), `content-visibility` nos cartões.
+- `icons.js` — 108 ícones SVG minimalistas (stroke 1.85) + helper `ic(name)`, usados como
+  fallback; nomes personalizáveis por configuração (`iconOverrides` / `labelOverrides`).
 - `app.js` — IIFE único em JS puro (sem build/npm), estado `U` e renderização imperativa.
   Inclui: menus/dropdowns, painel esquerdo, abas/grade/lista, prévia de mídia, conversão,
-  contexto, rede, diálogos, atalhos e timers.
+  contexto, rede, tutoriais passo a passo de FTP/SMB/WebDAV/par, diálogos (incluindo
+  *Aparência da janela*: transparência/opacidade/blur/raio/ícones do sistema), atalhos,
+  renderização de ícones do tema GNOME (`/theme-icon` com fallback SVG), polling automático
+  de armazenamentos MTP/USB (10 s + foco/visibilidade), rede (8 s), pausa (20 s) e timers.
 - `logo.svg` — logotipo/ícone vetorial.
 
 A UI é servida pelo bridge e também embutida no binário; não há bundler.
@@ -74,7 +83,8 @@ A UI é servida pelo bridge e também embutida no binário; não há bundler.
 ## Segurança
 
 - O bridge escuta apenas em `127.0.0.1` e exige `token` (query ou header `X-Wpcore-Token`)
-  em todas as rotas RPC/arquivo/miniatura. O token é aleatório por execução (ou `--token`).
+  em todas as rotas RPC/arquivo/miniatura/ícone do tema. O token é aleatório por execução
+  (ou `--token`). `/theme-icon` aceita apenas nomes freedesktop simples (sem caminho).
 - `system.launch` usa allow-list de binários.
 - P2P: cada peer tem token próprio; pareamento opcional por senha; permissão leitura/escrita
   por peer. Sem TLS — apropriado para LAN confiável. A instância nunca pareia consigo mesma
@@ -84,6 +94,8 @@ A UI é servida pelo bridge e também embutida no binário; não há bundler.
 ## Fluxo de wallpaper de vídeo
 
 1. UI chama `wallpaper.apply` com o caminho do vídeo e opções (escala, monitores, hwdec, áudio).
+   O Rust valida o arquivo com `ffprobe` (`media::probe`) e recusa vídeos sem faixa de vídeo
+   válida antes de iniciar o player.
 2. No boot do binário (`main.rs`), `wallpaper::install_video_support` copia os arquivos
    embutidos para `~/.local/share/gnome-shell/extensions/wpcore-video@wpcore`, ativa a
    extensão (`gnome-extensions enable` + fallback direto em gsettings, removendo de
@@ -91,11 +103,17 @@ A UI é servida pelo bridge e também embutida no binário; não há bundler.
    resultado em `support-manifest.json` (exposto por `wallpaper.supportInfo`). Em
    `firstRun`, a UI mostra um toast com a mensagem (incluindo o aviso de logout/login no
    GNOME 50/Wayland, que não carrega extensões novas no meio da sessão).
-3. Inicia/ajusta o processo `mpv` (janela filha posicionada atrás dos ícones via X11/Wayland ou
-   renderizada pela extensão com `Clutter`/`Cogl`), aplica `hwdec` conforme aceleração
-   escolhida (`auto-safe`, `nvdec`, `vaapi`, `no`/`GPU=0`).
-4. `wallpaper.status` consulta D-Bus/processo; pausas automáticas são decididas por
-   `should_pause(...)` (bateria abaixo do limite, tela cheia/maximizado).
+3. A extensão v9 inicia/ajusta o processo `mpv` (janela filha posicionada atrás dos ícones
+   via Clutter/Cogl com `Clutter.Clone`), aplica `hwdec` conforme aceleração escolhida
+   (`auto-safe`, `nvdec`, `vaapi`, `no`/`GPU=0`). Ao parar/trocar o vídeo ou em `end-file`
+   de erro, ela apenas desconecta sinais e solta as referências da janela (`_forgetWindow`),
+   sem reparentar/restaurar um `MetaWindowActor` que pode já ter sido descartado pelo Mutter.
+   A v9 também monitora/insere um `Clutter.Clone` do fundo com `Shell.BlurEffect` atrás da
+   janela `Wallpcore Manager` (config em `manager.json` + método D-Bus `SetManagerBlur`),
+   removendo-o ao fechar a janela ou desabilitar a extensão.
+4. `wallpaper.status` consulta D-Bus/processo (incluindo `GetStatus().version`, usado para
+   exigir a v9 após atualização); pausas automáticas são decididas por `should_pause(...)`
+   (bateria abaixo do limite, tela cheia/maximizado).
 
 ## P2P (rede local)
 

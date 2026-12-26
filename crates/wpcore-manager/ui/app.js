@@ -88,7 +88,7 @@
   function groupHeaderHtml(root, count) {
     const r = normalizeFolderPath(root);
     const label = ovLabel('folder.' + r, baseName(r) || r);
-    return '<div class="cat-group-head" data-group-path="' + esc(r) + '" role="button" tabindex="0" title="Clique para abrir a pasta · botão direito para opções">' +
+    return '<div class="cat-group-head" data-group-path="' + esc(r) + '" role="button" title="Clique para abrir a pasta · botão direito para opções">' +
       '<span class="cat-group-icon">' + ovIconHtml('folder.' + r, 'folder') + '</span>' +
       '<span class="cat-group-label">' + esc(label) + '</span>' +
       '<span class="cat-group-path">' + esc(r) + '</span>' +
@@ -103,7 +103,7 @@
     catEntries: [], counts: {}, loading: false, loadSeq: 0,
     stack: [], forwardStack: [], viewedDirs: [], anchor: null, lastIndex: 0, visible: [],
     clipboard: null,
-    foldersVisible: true, fileTypeFilter: '',
+    fileTypeFilter: '',
     trash: [], apps: [], installedApps: [], appScanRoot: '', appsLoading: false,
     peers: [], netStatus: null, netBrowse: null, netSelectedPeer: null,
     dupGroups: [], dupScanned: false, dupLoading: false, dupRoots: [],
@@ -115,11 +115,12 @@
     search: { active: false, query: '', root: '', results: [] },
     dropdown: null, modal: null, ctx: null,
     timers: {},
-    storage: [], places: [], home: '/home',
+    storage: [], storageSig: null, places: [], home: '/home',
     showHidden: false,
     leftItemsOpen: true,
     menuHidden: false,
     sidebarSections: {},
+    themeIcons: null,
   };
 
   // ------------------------------------------------------------------ RPC
@@ -142,6 +143,7 @@
   }
   const fileUrl = (path) => apiUrl('/file', { path });
   const thumbUrl = (path, size) => apiUrl('/thumb', { path, size: size || 320 });
+  const themeIconUrl = (name, size) => apiUrl('/theme-icon', { name, size: size || 48 });
 
   // ------------------------------------------------------------------ formatos
   function humanSize(bytes) {
@@ -365,12 +367,156 @@
     ['green', 'Verde', '#45b07d'], ['teal', 'Verde-azulado', '#38b2ac'], ['cyan', 'Ciano', '#47b5d8'],
     ['blue', 'Azul', '#4d8fe0'], ['purple', 'Roxo', '#9b6fe0'], ['pink', 'Rosa', '#e05a9b'],
   ];
+  const COLOR_RE = /^(#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\(\s*[\d.]+\s*[, ]\s*[\d.]+\s*[, ]\s*[\d.]+\s*(?:[,/]\s*[\d.]+%?\s*)?\)|hsla?\(\s*[\d.]+(?:deg)?\s*[, ]\s*[\d.]+%\s*[, ]\s*[\d.]+%\s*(?:[,/]\s*[\d.]+%?\s*)?\))$/i;
+  function isValidCssColor(v) { return COLOR_RE.test(String(v || '').trim()); }
+  function parseCssColor(value) {
+    const c = String(value || '').trim();
+    if (!isValidCssColor(c)) return null;
+    const hex = /^#([0-9a-f]{3,8})$/i.exec(c);
+    if (hex) {
+      let h = hex[1];
+      if (h.length === 3 || h.length === 4) h = h.split('').map((x) => x + x).join('');
+      const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+      const a = h.length >= 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+      return [r, g, b, Math.max(0, Math.min(1, a))];
+    }
+    // rgb()/hsl(): deixa o navegador normalizar para rgb/rgba.
+    const el = document.createElement('span');
+    el.style.cssText = 'position:fixed;left:-9999px;top:-9999px;visibility:hidden;color:' + c;
+    document.body.appendChild(el);
+    const rgb = getComputedStyle(el).color;
+    el.remove();
+    const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+)(%?))?\s*\)$/i.exec(rgb);
+    if (!m) return null;
+    let a = 1;
+    if (m[4] != null) a = m[5] === '%' ? Number(m[4]) / 100 : Number(m[4]);
+    return [Number(m[1]), Number(m[2]), Number(m[3]), Math.max(0, Math.min(1, a))];
+  }
+  // Texto sempre legível sobre o fundo: preto em fundos claros, branco em fundos escuros.
+  function contrastTextForBg(bgColor, theme) {
+    const rgba = parseCssColor(bgColor);
+    if (!rgba) return '';
+    const base = theme === 'light' ? [238, 241, 245] : [16, 18, 21];
+    const rgb = rgba.slice(0, 3).map((v, i) => v * rgba[3] + base[i] * (1 - rgba[3]));
+    const lin = (v) => { const x = Math.max(0, Math.min(255, v)) / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+    const lum = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+    return lum > 0.179 ? '#000000' : '#ffffff';
+  }
+  function applyTextContrast(bgColor, theme) {
+    const root = document.documentElement;
+    const text = bgColor ? contrastTextForBg(bgColor, theme) : '';
+    for (const k of ['--text-primary', '--text-secondary', '--text-muted']) {
+      if (text) root.style.setProperty(k, text);
+      else root.style.removeProperty(k);
+    }
+  }
+  function withAlpha(color, alpha) {
+    const c = String(color || '').trim();
+    const a = Math.max(0, Math.min(1, Number(alpha)));
+    let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
+    if (m) {
+      let h = m[1]; if (h.length === 3) h = h.split('').map((x) => x + x).join('');
+      const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+      return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + a.toFixed(2) + ')';
+    }
+    m = /^rgba?\(([^)]+)\)$/i.exec(c);
+    if (m) {
+      const parts = m[1].split(/[\s,\/]+/).filter(Boolean);
+      if (parts.length >= 3) return 'rgba(' + parts[0] + ', ' + parts[1] + ', ' + parts[2] + ', ' + a.toFixed(2) + ')';
+    }
+    return c;
+  }
+  function applyExtensionVisuals() {
+    const root = document.documentElement, body = document.body;
+    const ext = (U.env && U.env.gnomeInfo && U.env.gnomeInfo.extensions) || {};
+    const b = ext.blurMyShell || {}, d = ext.dhruva || {};
+    // Extensões só estilizam a janela translúcida; com fundo sólido/tema a interface
+    // mantém a cor de fundo geral em 100% das regiões.
+    const transparent = !!(U.settings && U.settings.windowTransparent);
+    const blurOn = transparent && !!(b.installed && b.enabled);
+    const dhOn = transparent && !!(d.installed && d.enabled);
+    body.classList.toggle('ext-blur-shell', blurOn);
+    body.classList.toggle('ext-dhruva', dhOn);
+    const set = (k, v) => { if (v === '' || v == null) root.style.removeProperty(k); else root.style.setProperty(k, String(v)); };
+    if (blurOn) {
+      const rad = Math.max(0, Math.min(96, Number(b.radius != null ? b.radius : b.sigma) || 30));
+      set('--ext-blur-radius', rad + 'px');
+      set('--ext-blur-brightness', Math.max(0, Math.min(1, Number(b.brightness) || 0.6)).toFixed(2));
+      set('--ext-blur-intensity', Math.round((rad / 30) * 100) + '%');
+    } else {
+      set('--ext-blur-radius', ''); set('--ext-blur-brightness', ''); set('--ext-blur-intensity', '');
+    }
+    if (dhOn) {
+      const rad = Math.max(4, Math.min(22, Number(d.borderRadius) || 18));
+      const op = Math.max(0.35, Math.min(1, (Number(d.backgroundOpacity) || 75) / 100));
+      const bg = isValidCssColor(d.backgroundColor) ? d.backgroundColor : '';
+      set('--ext-radius', rad + 'px');
+      set('--ext-opacity', op.toFixed(2));
+      set('--ext-bg', bg);
+      set('--ext-bg-rgba', bg ? withAlpha(bg, op) : '');
+      set('--ext-stroke', isValidCssColor(d.strokeColor) ? d.strokeColor : '');
+      set('--ext-indicator', isValidCssColor(d.indicatorColor) ? d.indicatorColor : '');
+      if (d.blurEnabled) {
+        const inten = Math.max(0, Math.min(100, Number(d.blurIntensity) || 40));
+        const tint = isValidCssColor(d.blurTintColor) ? d.blurTintColor : '';
+        set('--ext-blur-radius', Math.max(4, Math.round(inten * 0.8)) + 'px');
+        set('--ext-blur-intensity', inten + '%');
+        set('--ext-tint', tint);
+        set('--ext-tint-rgba', tint ? withAlpha(tint, Math.max(0, Math.min(0.8, Number(d.blurTintOpacity) || 0.25))) : '');
+        set('--ext-blur-brightness', Math.max(0, Math.min(1.5, Number(d.blurBrightness) || 0.25)).toFixed(2));
+      } else {
+        set('--ext-tint', '');
+        set('--ext-tint-rgba', '');
+      }
+    } else {
+      ['--ext-radius', '--ext-opacity', '--ext-bg', '--ext-bg-rgba', '--ext-stroke', '--ext-indicator', '--ext-tint', '--ext-tint-rgba'].forEach((k) => set(k, ''));
+    }
+  }
   function applyVisualSettings() {
     const st = U.settings || {};
-    document.documentElement.setAttribute('data-theme', st.theme === 'light' ? 'light' : 'dark');
+    const theme = st.theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', theme);
     const scale = Number(st.uiScale) || 1;
     document.documentElement.style.setProperty('--ui-scale', String(scale));
+    // Janela translúcida (vidro fosco): o blur é aplicado pela extensão GNOME.
+    const transparent = !!st.windowTransparent;
+    document.documentElement.classList.toggle('window-transparent', transparent);
+    document.body.classList.toggle('window-transparent', transparent);
+    const extInfo = (U.env && U.env.gnomeInfo && U.env.gnomeInfo.extensions) || {};
+    const dhExt = extInfo.dhruva || {};
+    let winAlpha = Math.max(0.35, Math.min(1, Number(st.windowOpacity) || 0.86));
+    if (dhExt.installed && dhExt.enabled && Math.abs(winAlpha - 0.86) < 0.001) {
+      winAlpha = Math.max(0.35, Math.min(1, (Number(dhExt.backgroundOpacity) || 75) / 100));
+    }
+    document.documentElement.style.setProperty('--win-alpha', winAlpha.toFixed(2));
     document.body.dataset.accent = st.accent || 'red';
+    const accentColor = (ACCENTS.find((a) => a[0] === (st.accent || 'red')) || ACCENTS[0])[2];
+    let iconColor = String(st.iconColor || '').trim();
+    if (iconColor === 'accent') iconColor = accentColor;
+    if (isValidCssColor(iconColor)) {
+      document.documentElement.style.setProperty('--icon-color', iconColor);
+      document.body.classList.add('has-icon-color');
+    } else {
+      document.documentElement.style.removeProperty('--icon-color');
+      document.body.classList.remove('has-icon-color');
+    }
+    const bgColor = String(st.bgColor || '').trim();
+    const rootEl = document.documentElement;
+    if (isValidCssColor(bgColor)) {
+      rootEl.style.setProperty('--custom-bg', bgColor);
+      rootEl.style.setProperty('--custom-bg-rgba', withAlpha(bgColor, winAlpha));
+      rootEl.classList.add('has-bg-color');
+      document.body.classList.add('has-bg-color');
+      applyTextContrast(bgColor, theme);
+    } else {
+      rootEl.style.removeProperty('--custom-bg');
+      rootEl.style.removeProperty('--custom-bg-rgba');
+      rootEl.style.removeProperty('--bg-app');
+      rootEl.classList.remove('has-bg-color');
+      document.body.classList.remove('has-bg-color');
+      applyTextContrast('', theme);
+    }
+    applyExtensionVisuals();
     const mode = st.displayMode || 'both';
     document.body.classList.toggle('display-icons-only', mode === 'icons');
     document.body.classList.toggle('display-text-only', mode === 'text');
@@ -432,16 +578,48 @@
   const IMG_OV_PREFIX = 'img:';
   const CUSTOM_ICON_EXTS = ['svg', 'png', 'jpg', 'jpeg', 'bmp', 'gif'];
   function isValidIconImage(path) { return CUSTOM_ICON_EXTS.includes(extOf(path)); }
-  // Renderiza um ícone: nome do conjunto SVG ou imagem personalizada escolhida pelo usuário.
-  function renderIcon(name, cls) {
+  // Nomes freedesktop/GNOME usados por /theme-icon (o backend confirma quais existem no tema atual).
+  const THEME_ICON_MAP = {
+    folder: 'folder', 'folder-open': 'folder-open', home: 'user-home', desktop: 'user-desktop',
+    document: 'x-office-document', download: 'folder-downloads', image: 'image-x-generic',
+    video: 'video-x-generic', audio: 'audio-x-generic', trash: 'user-trash',
+    disk: 'drive-harddisk', usb: 'drive-removable-media-usb', sdcard: 'drive-removable-media',
+    phone: 'phone', server: 'network-workgroup', peers: 'network-workgroup', cloud: 'folder-remote',
+    file: 'text-x-generic', 'file-text': 'text-x-generic', 'file-code': 'text-x-script',
+    'file-shell': 'text-x-script', 'file-json': 'application-json', 'file-config': 'text-x-generic',
+    'file-pdf': 'application-pdf', 'file-sheet': 'x-office-spreadsheet',
+    'file-slides': 'x-office-presentation', 'file-font': 'font-x-generic',
+    package: 'package-x-generic', archive: 'package-x-generic', book: 'x-office-document',
+  };
+  const PLACE_THEME_ICONS = {
+    home: 'user-home', desktop: 'user-desktop', documents: 'folder-documents',
+    downloads: 'folder-downloads', pictures: 'folder-pictures', videos: 'folder-videos', music: 'folder-music',
+  };
+  function themeIconName(name, key) {
+    if (key && key.startsWith('place.')) {
+      const id = key.slice(6);
+      if (PLACE_THEME_ICONS[id]) return PLACE_THEME_ICONS[id];
+    }
+    return THEME_ICON_MAP[name] || null;
+  }
+  // Renderiza um ícone: tema do GNOME (rota /theme-icon) quando disponível,
+  // imagem personalizada escolhida pelo usuário, ou o SVG embutido de fallback.
+  function renderIcon(name, cls, key) {
     const s = String(name || '');
     if (s.startsWith(IMG_OV_PREFIX)) {
       const p = s.slice(IMG_OV_PREFIX.length);
       if (p) return '<img class="custom-ico' + (cls ? ' ' + cls : '') + '" src="' + esc(fileUrl(p)) + '" alt="" draggable="false" onerror="this.style.display=\'none\'">';
     }
+    const st = U.settings || {};
+    if (st.systemIcons === true) {
+      const tn = themeIconName(s, key);
+      if (tn && U.themeIcons && U.themeIcons[tn]) {
+        return '<img class="theme-ico' + (cls ? ' ' + cls : '') + '" src="' + esc(themeIconUrl(tn, 48)) + '" alt="" draggable="false" loading="lazy" decoding="async">';
+      }
+    }
     return ic(s || 'file', cls || '');
   }
-  function ovIconHtml(key, fallback, cls) { return renderIcon(ovIcon(key, fallback), cls); }
+  function ovIconHtml(key, fallback, cls) { return renderIcon(ovIcon(key, fallback), cls, key); }
   function iconSpan(key, fallback, cls) { return '<span class="ui-icon" style="display:inline-flex" data-ov-icon="' + esc(key) + '">' + ovIconHtml(key, fallback, cls || '') + '</span>'; }
   // Ícone de arquivo conforme a extensão (ícones padrão do sistema: .md, .txt, .js, .json, .deb…).
   const FILE_ICON_BY_EXT = {
@@ -486,25 +664,174 @@
     ];
   }
   function openAccentModal() {
-    const cur = (U.settings && U.settings.accent) || 'red';
+    const st = U.settings || {};
+    const cur = st.accent || 'red';
+    const curAccColor = (ACCENTS.find((a) => a[0] === cur) || ACCENTS[0])[2];
+    const curIconRaw = String(st.iconColor || '').trim();
+    const customIcon = isValidCssColor(curIconRaw) ? curIconRaw : '';
+    const effective = curIconRaw === 'accent' ? curAccColor : (customIcon || '');
+    const iconPreview = (col) => ['folder', 'image', 'video', 'document', 'app', 'settings', 'palette', 'search'].map((n) =>
+      '<span class="icon-preview-chip" style="color:' + esc(col || curAccColor) + '">' + ic(n) + '</span>').join('') +
+      '<span class="icon-preview-btn" style="color:' + esc(col || curAccColor) + ';border-color:' + esc(col || curAccColor) + '">' + ic('folder') + '<span>Botão</span></span>';
     openModal({
-      title: 'Paleta de cores do tema', icon: 'palette', size: 'narrow',
-      bodyHtml: '<div class="hint">Escolha a cor de destaque do tema. A alteração é aplicada imediatamente e salva nas preferências.</div>' +
+      title: 'Paleta de cores do tema', icon: 'palette', size: 'wide',
+      bodyHtml: '<div class="hint">Escolha a cor de destaque do tema. Ela é aplicada aos botões, abas ativas e ícones vetoriais, e salva nas preferências.</div>' +
         '<div class="accent-grid" id="accentGrid">' + ACCENTS.map(([id, label, color]) =>
           '<button type="button" class="accent-choice' + (cur === id ? ' active' : '') + '" data-accent-pick="' + id + '" title="' + esc(label) + '">' +
-          '<span class="accent-swatch" style="background:' + color + '"></span><span class="accent-name">' + esc(label) + '</span></button>').join('') + '</div>',
+          '<span class="accent-swatch" style="background:' + color + '"></span><span class="accent-name">' + esc(label) + '</span></button>').join('') + '</div>' +
+        '<div class="palette-section">' +
+          '<div class="palette-section-title">Cor dos ícones e botões vetoriais</div>' +
+          '<div class="hint">Padrão do tema mantém cada ícone com sua cor original; "Seguir a paleta" pinta todos os ícones e botões vetoriais com a cor de destaque acima; você também pode digitar uma cor própria.</div>' +
+          '<div class="palette-icon-modes" id="iconModeRow">' +
+            '<button type="button" class="btn small" data-icon-mode="auto"><span class="ui-icon">' + ic('palette') + '</span><span>Padrão do tema</span></button>' +
+            '<button type="button" class="btn small" data-icon-mode="accent"><span class="ui-icon">' + ic('check') + '</span><span>Seguir a paleta</span></button>' +
+            ACCENTS.map(([id, label, color]) => '<button type="button" class="icon-swatch" data-icon-swatch="' + color + '" title="' + esc(label) + ' — aplicar nos ícones" style="background:' + color + '"></button>').join('') +
+          '</div>' +
+          '<div class="field-row" style="margin-top:.45rem;flex-wrap:wrap">' +
+            '<input type="color" id="iconColorPick" class="color-pick" value="' + esc(/^#[0-9a-f]{6}$/i.test(effective || curAccColor) ? (effective || curAccColor) : curAccColor) + '" title="Escolher cor dos ícones">' +
+            '<input type="text" id="iconColorText" class="input" style="flex:1;min-width:9rem" placeholder="#e05a47, rgb(224, 90, 71)…" value="' + esc(customIcon) + '">' +
+            '<button type="button" class="btn small accent-btn" id="iconColorApply"><span class="ui-icon">' + ic('check') + '</span><span>Aplicar cor</span></button>' +
+          '</div>' +
+          '<div class="icon-color-preview" id="iconColorPreview"></div>' +
+        '</div>',
       footHtml: '<button type="button" class="btn accent-btn" id="accentCloseBtn">' + ic('check') + '<span>Concluir</span></button>',
     });
+    const previewEl = $('#iconColorPreview');
+    const refreshIconUI = () => {
+      const s = U.settings || {};
+      const raw = String(s.iconColor || '').trim();
+      const isCustom = isValidCssColor(raw);
+      const isAccent = raw === 'accent';
+      const acc = (ACCENTS.find((a) => a[0] === (s.accent || 'red')) || ACCENTS[0])[2];
+      const eff = isAccent ? acc : (isCustom ? raw : '');
+      $$('#iconModeRow [data-icon-mode]').forEach((b) => {
+        b.classList.toggle('active-state', (b.dataset.iconMode === 'auto' && !raw) || (b.dataset.iconMode === 'accent' && isAccent));
+      });
+      const pick = $('#iconColorPick'); if (pick && /^#[0-9a-f]{6}$/i.test(eff || acc)) pick.value = eff || acc;
+      if (previewEl) previewEl.innerHTML = iconPreview(eff);
+    };
+    const applyIconColor = async (val, msg) => {
+      try {
+        await patchSettings({ iconColor: val });
+        refreshIconUI();
+        toast(msg || (val === 'accent' ? 'Ícones e botões seguem a paleta do tema' : val ? 'Cor dos ícones aplicada: ' + val : 'Ícones com as cores padrão do tema'), 'ok');
+      } catch (e) { toast(e.message || String(e), 'error'); }
+    };
+    refreshIconUI();
     $$('#accentGrid [data-accent-pick]').forEach((b) => {
       b.onclick = async () => {
         try {
-          await patchSettings({ accent: b.dataset.accentPick });
+          const rawIcon = String((U.settings || {}).iconColor || '').trim();
+          // A paleta também pinta os botões e ícones vetoriais, a menos que o usuário
+          // tenha escolhido uma cor própria de ícone (que é preservada).
+          const patch = { accent: b.dataset.accentPick };
+          if (!rawIcon || rawIcon === 'accent') patch.iconColor = 'accent';
+          await patchSettings(patch);
           $$('#accentGrid [data-accent-pick]').forEach((x) => x.classList.toggle('active', x === b));
-          toast('Cor do tema: ' + (ACCENTS.find((a) => a[0] === b.dataset.accentPick) || [])[1], 'ok');
+          refreshIconUI();
+          const col = (ACCENTS.find((a) => a[0] === b.dataset.accentPick) || [])[1] || '';
+          toast('Cor do tema: ' + col, 'ok');
         } catch (e) { toast(e.message || String(e), 'error'); }
       };
     });
+    $$('#iconModeRow [data-icon-mode]').forEach((b) => {
+      b.onclick = () => applyIconColor(b.dataset.iconMode === 'accent' ? 'accent' : '');
+    });
+    $$('#iconModeRow [data-icon-swatch]').forEach((b) => {
+      b.onclick = () => { const t = $('#iconColorText'); if (t) t.value = b.dataset.iconSwatch; applyIconColor(b.dataset.iconSwatch); };
+    });
+    const pick = $('#iconColorPick'), txt = $('#iconColorText');
+    if (pick) pick.oninput = () => { if (txt) txt.value = pick.value; applyIconColor(pick.value); };
+    if (txt) {
+      txt.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = txt.value.trim(); if (v && !isValidCssColor(v)) { toast('Valor de cor inválido', 'error'); return; } applyIconColor(v); } };
+      txt.oninput = () => { if (previewEl) previewEl.innerHTML = iconPreview(isValidCssColor(txt.value.trim()) ? txt.value.trim() : ''); };
+    }
+    const applyBtn = $('#iconColorApply');
+    if (applyBtn) applyBtn.onclick = () => {
+      const v = (txt && txt.value || '').trim();
+      if (v && !isValidCssColor(v)) { toast('Valor de cor inválido. Use #rrggbb, rgb(...) ou hsl(...)', 'error'); return; }
+      applyIconColor(v);
+    };
     const closeBtn = $('#accentCloseBtn'); if (closeBtn) closeBtn.onclick = closeModal;
+  }
+
+  function openBgColorModal() {
+    const st = U.settings || {};
+    const cur = String(st.bgColor || '').trim();
+    const root = document.documentElement;
+    let defaultBg = getComputedStyle(root).getPropertyValue('--bg-app').trim();
+    if (!isValidCssColor(defaultBg)) defaultBg = st.theme === 'light' ? '#eef1f5' : '#101215';
+    const pickVal = /^#[0-9a-f]{6}$/i.test(cur) ? cur : (/^#[0-9a-f]{6}$/i.test(defaultBg) ? defaultBg : '#101215');
+    const presets = ['#101215', '#171a1f', '#0f1720', '#1e1b2e', '#14201b', '#eef1f5', '#f6f8fa', '#f4efe6'];
+    openModal({
+      title: 'Cor de fundo da interface', icon: 'brush-window', size: 'narrow',
+      bodyHtml: '<div class="hint">Digite um valor de cor (hex, rgb ou hsl) ou escolha na paleta. A cor é aplicada a 100% do fundo da interface em tempo real; abas e itens selecionáveis continuam seguindo a paleta de destaque.</div>' +
+        '<div class="bg-preview" id="bgPreview">' +
+          '<div class="bg-preview-panel"><span></span><span></span><span></span><span></span></div>' +
+          '<div class="bg-preview-window"><div class="bg-preview-bar"></div><div class="bg-preview-cards"><i></i><i></i><i></i><i></i></div></div>' +
+        '</div>' +
+        '<div class="field"><span>Valor da cor</span><div class="field-row">' +
+          '<input type="color" id="bgColorPick" class="color-pick" value="' + esc(pickVal) + '" title="Escolher na paleta">' +
+          '<input id="bgColorText" class="input" type="text" placeholder="#101215, rgb(16, 18, 21)…" value="' + esc(cur) + '">' +
+        '</div><div class="hint" id="bgColorHint">Deixe vazio para usar a cor padrão do tema.</div></div>' +
+        '<div class="bg-swatches">' + presets.map((c) => '<button type="button" class="bg-swatch" data-bg-swatch="' + c + '" style="background:' + c + '" title="' + c + '"></button>').join('') + '</div>',
+      footHtml: '<button type="button" class="btn ghost-btn" id="bgColorReset">' + ic('refresh') + '<span>Padrão do tema</span></button><button type="button" class="btn" id="bgColorCancel">Cancelar</button><button type="button" class="btn accent-btn" id="bgColorOk">' + ic('check') + '<span>Aplicar</span></button>',
+      onClose: () => applyVisualSettings(),
+    });
+    const preview = $('#bgPreview'), text = $('#bgColorText'), pick = $('#bgColorPick'), hint = $('#bgColorHint');
+    const show = (raw) => {
+      const val = String(raw || '').trim();
+      const valid = isValidCssColor(val);
+      const winAlphaNow = Math.max(0.35, Math.min(1, Number((U.settings || {}).windowOpacity) || 0.86));
+      if (valid) {
+        root.style.setProperty('--custom-bg', val);
+        root.style.setProperty('--custom-bg-rgba', withAlpha(val, winAlphaNow));
+        root.classList.add('has-bg-color');
+        document.body.classList.add('has-bg-color');
+      } else {
+        root.style.removeProperty('--custom-bg');
+        root.style.removeProperty('--custom-bg-rgba');
+        root.classList.remove('has-bg-color');
+        document.body.classList.remove('has-bg-color');
+      }
+      applyTextContrast(valid ? val : '', st.theme === 'dark' ? 'dark' : 'light');
+      if (preview) preview.style.background = valid ? val : defaultBg;
+      if (hint) {
+        hint.textContent = val ? (valid ? 'Cor válida — prévia aplicada.' : 'Valor inválido. Use #rrggbb, rgb(...) ou hsl(...).') : 'Deixe vazio para usar a cor padrão do tema.';
+        hint.classList.toggle('badge-danger', !!val && !valid);
+        hint.classList.toggle('badge-ok', !!val && valid);
+      }
+    };
+    show(cur);
+    if (preview && !cur) preview.style.background = defaultBg;
+    if (text) text.oninput = () => {
+      const v = text.value.trim();
+      show(v);
+      if (pick && /^#[0-9a-f]{6}$/i.test(v)) pick.value = v;
+    };
+    if (pick) pick.oninput = () => { if (text) text.value = pick.value; show(pick.value); };
+    $$('[data-bg-swatch]').forEach((b) => {
+      b.onclick = () => {
+        const c = b.dataset.bgSwatch;
+        if (text) text.value = c;
+        if (pick && /^#[0-9a-f]{6}$/i.test(c)) pick.value = c;
+        show(c);
+      };
+    });
+    const cancel = $('#bgColorCancel'); if (cancel) cancel.onclick = closeModal;
+    const save = async (val) => {
+      try {
+        await patchSettings({ bgColor: val });
+        closeModal();
+        toast(val ? 'Cor de fundo aplicada' : 'Cor de fundo padrão do tema restaurada', 'ok');
+      } catch (e) { toast(e.message || String(e), 'error'); }
+    };
+    const reset = $('#bgColorReset'); if (reset) reset.onclick = () => save('');
+    const ok = $('#bgColorOk'); if (ok) ok.onclick = () => {
+      const v = (text && text.value || '').trim();
+      if (v && !isValidCssColor(v)) { toast('Valor de cor inválido. Use #rrggbb, rgb(...) ou hsl(...)', 'error'); return; }
+      save(v);
+    };
   }
   // ------------------------------------------------------------------ EXIBIR > EXTENSÕES
   function openExtensionsDialog(initialTab) {
@@ -627,7 +954,6 @@
       { separator: true },
       toggleItem('view.archive', 'Mostrar arquivos compactados', 'showArchive', 'archive'),
       { label: st.viewMode === 'list' ? 'Exibir como grade' : 'Exibir como lista', icon: st.viewMode === 'list' ? 'grid' : 'list', action: () => patchSettings({ viewMode: st.viewMode === 'list' ? 'grid' : 'list' }) },
-      { label: 'Mostrar pastas entre os arquivos', icon: U.foldersVisible ? 'folder-eye' : 'folder-out', checked: U.foldersVisible, action: () => toggleFoldersVisible() },
       { label: 'Mostrar arquivos ocultos', icon: 'eye', checked: U.showHidden, action: async () => { U.showHidden = !U.showHidden; await reloadCurrent(); renderMenus(); } },
       { separator: true },
       { label: 'Recolher/expandir todos os painéis', icon: 'sliders', action: () => toggleZen() },
@@ -670,6 +996,7 @@
       { label: 'Aceleração por hardware', icon: 'gpu', children: hwChildren },
       { label: 'Aceleração atual: ' + hwdecLabel(st.hwdec), icon: 'info', disabled: true },
       { separator: true },
+      { label: 'Aparência da janela (transparência/blur)…', icon: 'monitor', action: windowAppearanceDialog },
       { label: 'Limite de bateria p/ desativar vídeo…', icon: 'battery', action: batteryDialog },
       { label: 'Pausar vídeo com bateria baixa', icon: 'battery', checked: !!st.pauseOnBattery, action: () => patchSettings({ pauseOnBattery: !st.pauseOnBattery }) },
       { label: 'Pausar vídeo em tela cheia', icon: 'fullscreen', checked: !!st.pauseFullscreen, action: () => patchSettings({ pauseFullscreen: !st.pauseFullscreen }) },
@@ -701,6 +1028,22 @@
     return (item && item.keys) || fallback || '';
   }
 
+  function mainMenuItems() {
+    const defs = [
+      ['menu.file', 'Arquivo', menuFile],
+      ['menu.edit', 'Editar', menuEdit],
+      ['menu.view', 'Exibir', menuView],
+      ['menu.settings', 'Configurações', menuSettings],
+    ];
+    const out = [];
+    defs.forEach(([id, label, fn], i) => {
+      if (i) out.push({ separator: true });
+      out.push({ header: ovLabel(id, label) });
+      try { out.push(...fn()); } catch (e) { out.push({ label: 'Erro: ' + (e.message || String(e)), icon: 'info', disabled: true }); }
+    });
+    return out;
+  }
+
   function renderMenus() {
     const host = $('#menuItems');
     if (!host) return;
@@ -709,18 +1052,19 @@
       { id: 'menu.edit', label: 'Editar', icon: 'edit', items: menuEdit },
       { id: 'menu.view', label: 'Exibir', icon: 'eye', items: menuView },
       { id: 'menu.settings', label: 'Configurações', icon: 'settings', items: menuSettings },
+      { id: 'menu.help', label: 'Ajuda', icon: 'help', items: helpItems },
     ];
     host.innerHTML = '';
     for (const d of defs) {
       const wrap = document.createElement('div');
       wrap.className = 'menu-group';
       const label = ovLabel(d.id, d.label);
-      wrap.innerHTML = '<button type="button" class="menu-btn" data-menu="' + d.id + '" title="' + esc(label) + '">' +
-        '<span class="ui-icon" style="display:inline-flex">' + ovIconHtml(d.id, d.icon) + '</span><span class="ui-text">' + esc(label) + '</span></button>';
+      wrap.innerHTML = '<button type="button" class="menu-btn top-menu-btn" data-menu="' + d.id + '" title="' + esc(label) + '" aria-haspopup="menu">' +
+        '<span class="ui-icon" style="display:inline-flex">' + ic(ovIcon(d.id, d.icon)) + '</span><span class="ui-text">' + esc(label) + '</span></button>';
       const btn = wrap.querySelector('button');
       btn.addEventListener('click', (e) => { e.stopPropagation(); toggleDropdown(btn, d.items()); });
-      btn.addEventListener('contextmenu', (e) => { e.preventDefault(); openCustomizeDialog({ key: d.id, label: d.label, icon: d.icon, kind: 'menu' }); });
-      btn.addEventListener('mouseenter', () => { if (U.dropdown && U.dropdown.anchor !== btn && U.dropdown.anchor.classList.contains('menu-btn')) openDropdown(btn, d.items()); });
+      btn.addEventListener('contextmenu', (e) => { e.preventDefault(); openCustomizeDialog({ key: d.id, label: label, icon: ovIcon(d.id, d.icon), kind: 'menu' }); });
+      btn.addEventListener('mouseenter', () => { if (U.dropdown && U.dropdown.anchor !== btn && U.dropdown.anchor.classList.contains('top-menu-btn')) openDropdown(btn, d.items()); });
       host.appendChild(wrap);
     }
     renderRightControls();
@@ -731,34 +1075,92 @@
   function renderRightControls() {
     const st = U.settings || {};
     const searchIcon = $('#searchIcon'); if (searchIcon) searchIcon.innerHTML = ic('search');
-    $('#searchInput').placeholder = 'Pesquisar em ' + (U.dir || '…') + '…';
+    const si = $('#searchInput'); if (si) si.placeholder = 'Pesquisar em ' + (U.dir || '…') + '…';
     const sortLabels = { name: 'Nome', type: 'Tipo', date: 'Data', resolution: 'Resolução', size: 'Tamanho' };
-    $('#sortBtn').innerHTML = '<span class="ui-icon" style="display:inline-flex">' + ic('sort') + '</span><span class="ui-text">' + esc(sortLabels[st.sortBy] || 'Nome') + '</span>';
-    $('#sortBtn').title = 'Ordenar por: ' + (sortLabels[st.sortBy] || 'Nome');
-    $('#sortDirBtn').innerHTML = ic(st.sortDir === 'desc' ? 'arrow-up' : 'arrow-down');
-    $('#sortDirBtn').title = st.sortDir === 'desc' ? 'Ordem decrescente' : 'Ordem crescente';
-    const dm = st.displayMode || 'both';
-    const dmLabel = dm === 'icons' ? 'Ícones' : dm === 'text' ? 'Textos' : 'Ícones + textos';
-    const dmIcon = dm === 'icons' ? 'grid' : dm === 'text' ? 'text' : 'both';
-    $('#displayModeBtn').innerHTML = '<span class="ui-icon" style="display:inline-flex">' + ic(dmIcon) + '</span><span class="ui-text">' + dmLabel + '</span>';
-    $('#displayModeBtn').title = 'Modo de exibição: ' + dmLabel;
+    const sb = $('#sortBtn'); if (sb) {
+      sb.innerHTML = '<span class="ui-icon" style="display:inline-flex">' + ic('sort') + '</span><span class="ui-text">' + esc(sortLabels[st.sortBy] || 'Nome') + '</span>';
+      sb.title = 'Ordenar por: ' + (sortLabels[st.sortBy] || 'Nome');
+    }
+    const sd = $('#sortDirBtn'); if (sd) {
+      sd.innerHTML = ic(st.sortDir === 'desc' ? 'arrow-up' : 'arrow-down');
+      sd.title = st.sortDir === 'desc' ? 'Ordem decrescente' : 'Ordem crescente';
+    }
+    const themeBtn = $('#themeBtn');
+    if (themeBtn) {
+      const isLight = st.theme !== 'dark';
+      themeBtn.innerHTML = ic(isLight ? 'moon' : 'sun');
+      themeBtn.title = isLight ? 'Usar tema escuro' : 'Usar tema claro';
+      themeBtn.classList.toggle('active', false);
+    }
+    const scaleBtn = $('#scaleBtn');
+    if (scaleBtn) {
+      const pct = Math.round((Number(st.uiScale) || 1) * 100);
+      scaleBtn.innerHTML = '<span class="ui-icon" style="display:inline-flex">' + ic('scale') + '</span><span class="ui-text">' + pct + '%</span>';
+      scaleBtn.title = 'Escala da interface (' + pct + '%) — clique para aumentar/diminuir';
+    }
     const accentBtn = $('#accentBtn');
     if (accentBtn) {
       const curAcc = ACCENTS.find((a) => a[0] === (st.accent || 'red')) || ACCENTS[0];
       accentBtn.innerHTML = ic('palette');
       accentBtn.title = 'Paleta de cores do tema (atual: ' + curAcc[1] + ')';
       accentBtn.style.color = curAcc[2];
+      accentBtn.classList.toggle('active', !!st.iconColor);
     }
-    $('#themeBtn').innerHTML = ic(st.theme === 'light' ? 'moon' : 'sun');
-    $('#themeBtn').title = st.theme === 'light' ? 'Usar tema escuro' : 'Usar tema claro';
-    $('#scaleBtn').innerHTML = '<span class="ui-icon" style="display:inline-flex">' + ic('scale') + '</span><span class="ui-text">' + Math.round((Number(st.uiScale) || 1) * 100) + '%</span>';
-    $('#scaleBtn').title = 'Escala da interface';
-    $('#zoomOutBtn').innerHTML = ic('zoom-out');
-    $('#zoomInBtn').innerHTML = ic('zoom-in');
-    $('#helpBtn').innerHTML = ic('help');
-    $('#helpBtn').title = 'Ajuda';
+    const bgBtn = $('#bgColorBtn');
+    if (bgBtn) {
+      bgBtn.innerHTML = ic('brush-window');
+      const hasBg = !!String(st.bgColor || '').trim();
+      bgBtn.title = 'Cor de fundo da interface' + (hasBg ? ' (' + st.bgColor + ')' : '');
+      bgBtn.classList.toggle('active', hasBg);
+      if (hasBg && isValidCssColor(st.bgColor)) bgBtn.style.color = st.bgColor;
+      else bgBtn.style.color = '';
+    }
+    const gear = $('#gearBtn');
+    if (gear) {
+      gear.innerHTML = ic('settings');
+      gear.title = 'Modos de exibição, paleta/tema, escala e ajuda';
+    }
+    const zo = $('#zoomOutBtn'); if (zo) zo.innerHTML = ic('zoom-out');
+    const zi = $('#zoomInBtn'); if (zi) zi.innerHTML = ic('zoom-in');
     const zr = $('#zoomRange'); if (zr) zr.value = String(st.gridSize || 100);
     const zv = $('#zoomValue'); if (zv) zv.textContent = (st.gridSize || 100) + '%';
+  }
+
+  function gearMenuItems() {
+    const st = U.settings || {};
+    const dm = st.displayMode || 'both';
+    const curScale = Math.round((Number(st.uiScale) || 1) * 100);
+    const scalePresets = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.2, 1.3, 1.5];
+    return [
+      { header: 'Modo de exibição' },
+      { label: 'Ícones + textos', icon: 'both', checked: dm === 'both', action: () => patchSettings({ displayMode: 'both' }) },
+      { label: 'Somente ícones', icon: 'grid', checked: dm === 'icons', action: () => patchSettings({ displayMode: 'icons' }) },
+      { label: 'Somente textos', icon: 'text', checked: dm === 'text', action: () => patchSettings({ displayMode: 'text' }) },
+      { label: 'Ícones preenchidos', icon: 'eye', checked: !!st.iconsFilled, action: () => patchSettings({ iconsFilled: !st.iconsFilled }) },
+      { separator: true },
+      { header: 'Tema e cores' },
+      { label: 'Paleta de cores do tema…', icon: 'palette', action: openAccentModal },
+      { label: 'Cor dos ícones e botões vetoriais…', icon: 'palette', action: openAccentModal },
+      { label: 'Cor de fundo da interface…', icon: 'brush-window', action: openBgColorModal },
+      { label: st.theme === 'light' ? 'Usar tema escuro' : 'Usar tema claro', icon: st.theme === 'light' ? 'moon' : 'sun', action: toggleTheme },
+      { separator: true },
+      { header: 'Escala da interface (' + curScale + '%)' },
+      ...scalePresets.map((v) => ({ label: Math.round(v * 100) + '%', icon: 'scale', checked: Math.abs((Number(st.uiScale) || 1) - v) < 0.001, action: () => patchSettings({ uiScale: v }) })),
+      { label: 'Aparência da janela (transparência/blur)…', icon: 'monitor', action: windowAppearanceDialog },
+      { separator: true },
+      { header: 'Ajuda' },
+      { label: 'Abrir menu de ajuda', icon: 'help', children: helpItems() },
+      { label: 'Atalhos de teclado…', icon: 'keyboard', keys: shortcutKeys('shortcuts-window', 'Ctrl+Shift+K'), action: openShortcutsWindow },
+    ];
+  }
+
+  async function toggleTheme() {
+    const cur = (U.settings && U.settings.theme) === 'light' ? 'light' : 'dark';
+    const next = cur === 'light' ? 'dark' : 'light';
+    try {
+      await patchSettings({ theme: next });
+      toast(next === 'light' ? 'Tema claro ativado' : 'Tema escuro ativado', 'info');
+    } catch (e) { toast(e.message || String(e), 'error'); }
   }
 
   async function toggleMenuBar() {
@@ -782,27 +1184,18 @@
           action: async () => { await patchSettings({ sortBy: id }); await reloadCurrent(true); },
         }));
       },
-      displayModeBtn: () => {
-        const dm = U.settings.displayMode || 'both';
-        return [
-          { label: 'Ícones + textos', icon: 'both', checked: dm === 'both', action: () => patchSettings({ displayMode: 'both' }) },
-          { label: 'Somente ícones', icon: 'grid', checked: dm === 'icons', action: () => patchSettings({ displayMode: 'icons' }) },
-          { label: 'Somente textos', icon: 'text', checked: dm === 'text', action: () => patchSettings({ displayMode: 'text' }) },
-          { separator: true },
-          { header: 'Aparência dos ícones' },
-          { label: 'Ícones preenchidos', icon: 'eye', checked: !!U.settings.iconsFilled, action: () => patchSettings({ iconsFilled: !U.settings.iconsFilled }) },
-        ];
-      },
+      sortDirBtn: () => [],
       scaleBtn: () => {
         const cur = Number(U.settings.uiScale) || 1;
-        const presets = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5];
-        const items = presets.map((v) => ({ label: Math.round(v * 100) + '%', icon: 'scale', checked: Math.abs(cur - v) < 0.001, action: () => patchSettings({ uiScale: v }) }));
-        items.push({ separator: true });
-        items.push({ label: 'Paleta de cores do tema…', icon: 'palette', action: openAccentModal });
-        items.push({ label: U.settings.theme === 'light' ? 'Tema escuro' : 'Tema claro', icon: U.settings.theme === 'light' ? 'moon' : 'sun', action: () => patchSettings({ theme: U.settings.theme === 'light' ? 'dark' : 'light' }) });
-        return items;
+        const presets = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.2, 1.3, 1.5];
+        return [
+          { header: 'Escala da interface (' + Math.round(cur * 100) + '%)' },
+          ...presets.map((v) => ({ label: Math.round(v * 100) + '%', icon: 'scale', checked: Math.abs(cur - v) < 0.001, action: () => patchSettings({ uiScale: v }) })),
+          { separator: true },
+          { label: 'Aparência da janela (transparência/blur)…', icon: 'monitor', action: windowAppearanceDialog },
+        ];
       },
-      helpBtn: () => helpItems(),
+      gearBtn: () => gearMenuItems(),
     };
     for (const [id, items] of Object.entries(map)) {
       const el = $('#' + id);
@@ -818,14 +1211,16 @@
       });
     }
     const themeBtnEl = $('#themeBtn');
-    if (themeBtnEl) themeBtnEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const next = U.settings.theme === 'light' ? 'dark' : 'light';
-      patchSettings({ theme: next }).then(() => toast(next === 'light' ? 'Tema claro ativado' : 'Tema escuro ativado', 'info')).catch((err) => toast(err.message || String(err), 'error'));
-    });
+    if (themeBtnEl) themeBtnEl.addEventListener('click', (e) => { e.stopPropagation(); closeDropdown(); toggleTheme(); });
     const accentBtnEl = $('#accentBtn');
     if (accentBtnEl) accentBtnEl.addEventListener('click', (e) => { e.stopPropagation(); closeDropdown(); openAccentModal(); });
-    // O logotipo/nome "Wallpcore" não abre menu ao clicar (itens rápidos ficam em Arquivo).
+    const bgColorBtnEl = $('#bgColorBtn');
+    if (bgColorBtnEl) bgColorBtnEl.addEventListener('click', (e) => { e.stopPropagation(); closeDropdown(); openBgColorModal(); });
+    const gearBtnEl = $('#gearBtn');
+    if (gearBtnEl) gearBtnEl.addEventListener('contextmenu', (e) => { e.preventDefault(); openCustomizeDialog({ key: 'menu.gear', label: 'Engrenagem (exibição, tema, escala e ajuda)', icon: 'settings', kind: 'menu' }); });
+    const searchWrap = $('.search-wrap');
+    if (searchWrap) searchWrap.addEventListener('click', () => { const inp = $('#searchInput'); if (inp) inp.focus(); });
+    // O logotipo/nome "Wallpcore" não abre menu ao clicar (itens rápidos ficam no botão único de opções).
     $('#searchInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') runSearch();
       if (e.key === 'Escape') { e.currentTarget.value = ''; if (U.view === 'search') { restoreFromSearch(); } e.currentTarget.blur(); }
@@ -873,16 +1268,11 @@
       patchSettings({ gridSize: v }, { silent: true }).then(() => renderMenus()).catch((err) => toast(err.message || String(err), 'error'));
     }, 120);
   }
-  function toggleFoldersVisible() {
-    U.foldersVisible = !U.foldersVisible;
-    renderTabs(); renderBreadcrumb(); renderContent();
-    toast(U.foldersVisible ? 'Pastas visíveis entre os arquivos' : 'Mostrando somente arquivos fora das pastas', 'info');
-  }
 
   // ------------------------------------------------------------------ PAINEL ESQUERDO
   async function loadLeftData(opts) {
     const jobs = [];
-    jobs.push(rpc('storages.list').then((r) => { U.storage = r.storages || []; }).catch(() => {}));
+    jobs.push(rpc('storages.list').then((r) => { U.storage = r.storages || []; U.storageSig = JSON.stringify(U.storage); }).catch(() => {}));
     jobs.push(rpc('places.list').then((r) => { U.places = r.places || []; if (r.home) U.home = r.home; }).catch(() => {}));
     jobs.push(rpc('trash.list').then((r) => { U.trash = r.items || []; }).catch(() => {}));
     jobs.push(rpc('network.status').then((r) => { U.netStatus = r; }).catch(() => {}));
@@ -892,6 +1282,26 @@
     renderStatus();
     refreshCategoryCounts();
     if (opts && opts.onlyLeft !== false && U.view !== 'files' && U.view !== 'category' && U.view !== 'search') { /* nada */ }
+  }
+
+  async function pollStorages() {
+    if (document.hidden) return false;
+    try {
+      const r = await rpc('storages.list');
+      const next = r.storages || [];
+      const sig = JSON.stringify(next);
+      if (sig === U.storageSig) return false;
+      const prev = U.storage || [];
+      const had = U.storageSig != null;
+      U.storage = next;
+      U.storageSig = sig;
+      renderLeft();
+      if (had) {
+        const added = next.find((x) => !prev.some((p) => p.name === x.name && p.uri === x.uri && p.mount === x.mount));
+        if (added) toast('Armazenamento detectado: ' + (added.label || added.name), 'ok');
+      }
+      return true;
+    } catch (_) { return false; }
   }
 
   function renderLeft() {
@@ -904,14 +1314,19 @@
     host.appendChild(sideSection('storages', 'left.storages', 'disk', 'Armazenamentos', U.storage.length, () => {
       if (!U.storage.length) return '<div class="side-empty">Nenhum armazenamento detectado.</div>';
       return U.storage.map((s) => {
-        const kindIcon = s.kind === 'usb' ? 'usb' : s.kind === 'sdcard' ? 'sdcard' : s.kind === 'nvme' ? 'nvme' : s.kind === 'ssd' ? 'ssd' : s.kind === 'hdd' ? 'hdd' : 'disk';
+        const isPhone = s.kind === 'mtp' || s.kind === 'phone';
+        const kindIcon = isPhone ? 'phone' : s.kind === 'usb' ? 'usb' : s.kind === 'sdcard' ? 'sdcard' : s.kind === 'nvme' ? 'nvme' : s.kind === 'ssd' ? 'ssd' : s.kind === 'hdd' ? 'hdd' : 'disk';
         const pct = s.size > 0 ? Math.min(100, Math.round((s.used / s.size) * 100)) : 0;
         const title = s.label || s.name || s.mount;
         const active = U.view === 'files' && U.dir === s.mount ? ' active' : '';
-        return '<div class="side-item' + active + '" data-side="storage" data-path="' + esc(s.mount) + '" data-name="' + esc(title) + '" title="' + esc((s.model || s.name) + ' · ' + s.mount + ' · ' + (s.fstype || '')) + '">' +
-          ic(kindIcon) +
-          '<span class="side-text"><span class="side-label">' + esc(title) + '</span><span class="side-detail">' + esc((s.model || s.kind || '').slice(0, 28) || s.name) + ' · ' + humanSize(s.size) + '</span>' +
-          '<span class="usage-bar"><span class="usage-fill" style="width:' + pct + '%"></span></span></span>' +
+        const detail = isPhone
+          ? (s.mount ? (s.model || 'USB / MTP') : 'Toque para montar (MTP)')
+          : ((s.model || s.kind || '').slice(0, 28) || s.name) + (s.size > 0 ? ' · ' + humanSize(s.size) : '');
+        const tip = (s.model || s.name) + ' · ' + (s.mount || s.uri || '') + ' · ' + (s.fstype || '');
+        return '<div class="side-item' + active + '" data-side="storage" data-path="' + esc(s.mount || '') + '" data-name="' + esc(title) + '" data-storage-kind="' + esc(s.kind || '') + '" data-uri="' + esc(s.uri || '') + '" data-mounted="' + (s.mount ? '1' : '0') + '" title="' + esc(tip) + '">' +
+          ovIconHtml('storage.' + (s.name || s.mount || title), kindIcon) +
+          '<span class="side-text"><span class="side-label">' + esc(title) + '</span><span class="side-detail">' + esc(detail) + '</span>' +
+          (isPhone ? '' : '<span class="usage-bar"><span class="usage-fill" style="width:' + pct + '%"></span></span>') + '</span>' +
           '<button class="mini-btn side-more" data-more="storage" title="Opções">' + ic('more') + '</button></div>';
       }).join('');
     }));
@@ -1080,7 +1495,31 @@
 
   async function handleSideActivate(item, e) {
     const kind = item.dataset.side;
-    if (kind === 'storage' || kind === 'place' || kind === 'folder') {
+    if (kind === 'storage') {
+      const storageKind = item.dataset.storageKind || '';
+      const path = item.dataset.path || '';
+      if ((storageKind === 'mtp' || storageKind === 'phone') && !item.dataset.mounted) {
+        const uri = item.dataset.uri || '';
+        if (!uri) { toast('Dispositivo sem informações para montagem', 'error'); return; }
+        setStatusFlash('Montando dispositivo…');
+        try {
+          const r = await rpc('storage.mount', { uri });
+          toast(r.message || 'Dispositivo montado', 'ok');
+          const refreshed = await rpc('storages.list').catch(() => null);
+          if (refreshed && refreshed.storages) { U.storage = refreshed.storages; U.storageSig = JSON.stringify(U.storage); renderLeft(); }
+          const st = U.storage.find((x) => x.uri === uri || (x.mount && x.mount === (r.path || '')));
+          const target = (r.path || (st && st.mount) || '');
+          if (target) await navigateTo(target);
+          else toast('Dispositivo montado, mas a pasta não foi encontrada', 'error');
+        } catch (err) { toast(err.message || String(err), 'error'); }
+        finally { setStatusFlash(''); }
+        return;
+      }
+      if (!path) { toast('Dispositivo não está montado', 'info'); return; }
+      navigateTo(path);
+      return;
+    }
+    if (kind === 'place' || kind === 'folder') {
       navigateTo(item.dataset.path);
     } else if (kind === 'trash') {
       openTrashView();
@@ -1115,7 +1554,12 @@
       custom: ['side.' + item.dataset.sideId, 'folder', item.dataset.label || ''],
     }[kind] || ['left.item', 'folder', name];
 
-    if (kind === 'storage' || kind === 'place' || kind === 'folder') {
+    if (kind === 'storage' && !path) {
+      items = [
+        { label: 'Montar e abrir dispositivo', icon: 'phone', action: () => handleSideActivate(item) },
+        { label: 'Atualizar lista de armazenamentos', icon: 'refresh', action: () => pollStorages().then((changed) => { if (!changed) renderLeft(); }) },
+      ];
+    } else if (kind === 'storage' || kind === 'place' || kind === 'folder') {
       items = [
         { label: 'Abrir', icon: 'folder-open', action: () => navigateTo(path) },
         { label: 'Abrir em nova aba do sistema', icon: 'open', action: () => rpc('file.open', { path }) },
@@ -1151,7 +1595,22 @@
     } else if (kind === 'protocol') {
       const proto = item.dataset.protocol;
       items = [
+        { label: 'Como criar', icon: 'help', children: [
+          { label: 'Passo a passo', icon: 'help', action: () => openConnectionTutorial(proto) },
+          { label: 'Tutorial de FTP', icon: 'ftp', action: () => openConnectionTutorial('ftp') },
+        ].filter((x, i, arr) => i === 0 || proto !== 'ftp') },
         { label: 'Nova conexão ' + proto.toUpperCase() + '…', icon: proto, action: () => openProtocolDialog(proto) },
+        { label: 'Renomear ícone/rótulo…', icon: 'edit', action: () => openCustomizeDialog({ key: sideKey[0], label: sideKey[2], icon: sideKey[1], kind: 'item' }) },
+      ];
+    } else if (kind === 'netcreate') {
+      items = [
+        { label: 'Como criar', icon: 'help', children: [
+          { label: 'Passo a passo — FTP', icon: 'ftp', action: () => openConnectionTutorial('ftp') },
+          { label: 'Passo a passo — SMB', icon: 'smb', action: () => openConnectionTutorial('smb') },
+          { label: 'Passo a passo — WebDAV', icon: 'webdav', action: () => openConnectionTutorial('webdav') },
+          { label: 'Passo a passo — Par Wallpcore', icon: 'peers', action: () => openConnectionTutorial('peer') },
+        ] },
+        { label: 'Criar conexão…', icon: 'plus', action: () => handleSideActivate(item, {}) },
         { label: 'Renomear ícone/rótulo…', icon: 'edit', action: () => openCustomizeDialog({ key: sideKey[0], label: sideKey[2], icon: sideKey[1], kind: 'item' }) },
       ];
     } else if (kind === 'custom') {
@@ -1218,7 +1677,7 @@
       const active = (U.view === 'category' && U.tab === c.id) || (U.view === 'apps' && c.id === 'apps');
       const count = U.counts[c.cat];
       return '<button type="button" class="lib-tab' + (active ? ' active' : '') + '" data-tab="' + c.id + '" role="tab" aria-selected="' + active + '" title="' + esc(ovLabel(key, c.label)) + ' — arquivos das pastas adicionadas (botão direito para opções)">' +
-        ovIconHtml(key, c.icon) +
+        '<span class="ui-icon tab-ico">' + ovIconHtml(key, c.icon) + '</span>' +
         '<span class="ui-text">' + esc(ovLabel(key, c.label)) + '</span>' +
         (count !== undefined && count !== null ? '<span class="lib-tab-count">' + count + '</span>' : '') + '</button>';
     }).join('');
@@ -1243,17 +1702,16 @@
       pb.innerHTML = ic('paste');
       pb.title = canPaste ? 'Colar (Ctrl+V)' : 'Colar (Ctrl+V) — nada copiado';
       pb.classList.toggle('active', canPaste);
-    }
-    const ft = $('#folderToggleBtn');
-    if (ft) {
-      const visible = !!U.foldersVisible;
-      ft.innerHTML = ic(visible ? 'folder-eye' : 'folder-out');
-      ft.classList.toggle('active', visible);
-      ft.title = visible
-        ? 'Pastas visíveis entre os arquivos — pressione para mostrar somente arquivos fora das pastas'
-        : 'Mostrando somente arquivos fora das pastas — pressione para mostrar pastas entre os arquivos';
+      pb.disabled = !canPaste;
     }
     const nf = $('#newFolderBtn'); if (nf) { nf.innerHTML = ic('plus'); nf.title = 'Nova pasta (Ctrl+Shift+N)'; }
+    const cb = $('#copyBtn');
+    if (cb) {
+      const n = U.selection.size;
+      cb.innerHTML = ic('copy');
+      cb.disabled = !n;
+      cb.title = n ? ('Copiar ' + (n === 1 ? baseName(Array.from(U.selection)[0]) : n + ' itens selecionados') + ' (Ctrl+C)') : 'Copiar arquivo/pasta (Ctrl+C) — selecione algo';
+    }
   }
 
   function bindTabsEvents() {
@@ -1326,20 +1784,28 @@
       const info = labels[U.view] || ['folder', U.view];
       el.innerHTML = '<span class="crumb current" style="display:inline-flex;align-items:center;gap:.35rem">' + ic(info[0]) + esc(info[1]) + '</span>';
     }
-    const up = $('#upBtn');
-    if (up) up.disabled = U.view === 'files' ? !U.listing.parent : !(U.view === 'category' || U.view === 'search' || U.view === 'apps' || U.view === 'trash');
     const back = $('#backBtn'); if (back) back.disabled = U.stack.length === 0;
     const fwd = $('#forwardBtn'); if (fwd) fwd.disabled = U.forwardStack.length === 0;
     const down = $('#downBtn'); if (down) down.disabled = !U.viewedDirs.some((d) => d && d !== U.dir);
     const home = $('#homeBtn'); if (home) home.disabled = false;
+    const tail = $('#addrTail');
+    if (tail) {
+      const addr = (U.view === 'files' || U.view === 'category') ? (U.dir || '') : '';
+      if (addr) {
+        tail.disabled = false;
+        tail.innerHTML = '<span class="addr-selected" title="Caminho completo já selecionado — clique para copiar">' + esc(addr) + '</span>';
+        tail.title = 'Clique para copiar o caminho: ' + addr;
+        tail.dataset.addr = addr;
+      } else {
+        tail.disabled = false;
+        tail.innerHTML = '';
+        tail.dataset.addr = '';
+        tail.title = 'Caminho do diretório atual';
+      }
+    }
   }
 
-  function renderFolderStrip() {
-    // A faixa de pastas abaixo do endereço foi removida: as abas agregam
-    // automaticamente os arquivos de todas as pastas adicionadas.
-    const el = $('#folderStrip');
-    if (el) { el.innerHTML = ''; el.classList.add('empty'); }
-  }
+  function renderFolderStrip() {}
   function clearFileTypeFilter() {
     if (!U.fileTypeFilter) return;
     U.fileTypeFilter = '';
@@ -1602,7 +2068,6 @@
       let entries;
       if (U.view === 'files') {
         entries = (U.listing.entries || []).filter((e) => {
-          if (!U.foldersVisible && e.isDir) return false;
           if (isHiddenExtension(e)) return false;
           if (U.fileTypeFilter) {
             if (e.isDir) return false;
@@ -1631,7 +2096,6 @@
         }
         else if (U.view === 'search') { title = 'Nada encontrado'; text = 'Nenhum resultado para "' + U.search.query + '".'; iconName = 'search'; }
         else if (U.fileTypeFilter) { title = 'Nenhum arquivo .' + U.fileTypeFilter; text = 'Nenhum arquivo com a extensão .' + U.fileTypeFilter + ' em ' + U.dir + '.'; iconName = 'filter'; actions = [{ label: 'Limpar filtro', icon: 'close', action: clearFileTypeFilter }, ...actions]; }
-        else if (!U.foldersVisible && (U.listing.entries || []).some((e) => e.isDir)) { title = 'Pastas ocultas'; text = 'Mostrando somente os arquivos fora das pastas em ' + U.dir + '.'; iconName = 'folder-out'; actions = [{ label: 'Mostrar pastas', icon: 'folder-eye', action: toggleFoldersVisible }, ...actions]; }
         else { title = 'Pasta vazia'; text = 'Solte arquivos aqui ou use o menu de contexto para criar uma pasta.'; iconName = 'folder'; }
         showEmpty(iconName, title, text, actions);
         renderSelectionDependent();
@@ -1740,7 +2204,7 @@
     const dirLine = showDir ? '<span class="card-dir" title="' + esc(entry.path) + '">' + esc(parentOf(entry.path)) + '</span>' : '';
     const shownStem = customLabel || parts.stem;
     const shownExt = customLabel ? '' : parts.ext;
-    return '<div class="card' + sel + cutCls + '" data-path="' + esc(entry.path) + '" data-idx="' + idx + '" draggable="true" title="' + esc(entry.name + '\n' + entry.path) + '">' +
+    return '<div class="card' + (entry.isDir ? ' is-dir' : '') + sel + cutCls + '" data-path="' + esc(entry.path) + '" data-idx="' + idx + '" draggable="true" title="' + esc(entry.name + '\n' + entry.path) + '">' +
       '<div class="card-thumb"><span class="card-badge">' + renderIcon(iconName) + '</span>' + live + thumbInner + '</div>' +
       '<div class="card-info"><span class="card-name"><span class="name-stem">' + esc(shownStem) + '</span>' + (shownExt ? '<span class="card-ext">' + esc(shownExt) + '</span>' : '') + '</span>' +
       '<span class="card-details">' + details.join('') + '</span>' + dirLine + '</div></div>';
@@ -1749,6 +2213,7 @@
     // atualiza apenas classes de seleção
     $$('#grid .card').forEach((c) => c.classList.toggle('selected', U.selection.has(c.dataset.path)));
     renderStatus();
+    updateTabsActions();
     renderRight();
     if (U.view === 'files' || U.view === 'category' || U.view === 'search') updateBreadcrumbSelection?.();
   }
@@ -1803,7 +2268,7 @@
       const card = e.target.closest('#grid .card');
       if (card) {
         const entry = entryByPath(card.dataset.path);
-        if (entry) { e.preventDefault(); primaryAction(entry); return; }
+        if (entry) { e.preventDefault(); primaryAction(entry).catch((err) => toast(err.message, 'error')); return; }
       }
       const row = e.target.closest('[data-row-dbl]');
       if (row) { e.preventDefault(); const fn = rowHandlers[row.dataset.rowDbl + ':' + row.dataset.rowId]; if (fn) fn(); }
@@ -1889,6 +2354,21 @@
       if (U.view === 'files') e.preventDefault();
     });
     content.addEventListener('scroll', () => closeContext(), { passive: true });
+    content.addEventListener('keydown', (e) => {
+      const card = e.target && e.target.closest ? e.target.closest('#grid .card') : null;
+      if (!card) return;
+      const entry = entryByPath(card.dataset.path);
+      if (!entry) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        primaryAction(entry).catch((err) => toast(err.message || String(err), 'error'));
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        selectSingle(entry);
+        renderSelectionDependent();
+        setPreview(entry);
+      }
+    });
   }
   const rowHandlers = {};
   const rowCtxHandlers = {};
@@ -2236,7 +2716,8 @@
   function syncRightCollapsed() {
     $$('#rightBody .r-section').forEach((sec) => {
       const id = sec.dataset.rs;
-      sec.classList.toggle('collapsed', U.rightSections[id] === true || (id === 'jobs' && !U.jobs.length));
+      // Todas as seções iniciam recolhidas: só expandem quando explicitamente abertas (false).
+      sec.classList.toggle('collapsed', U.rightSections[id] !== false || (id === 'jobs' && !U.jobs.length));
     });
   }
 
@@ -3058,8 +3539,7 @@
         { label: 'Diretório do arquivo', icon: 'folder-open', checked: !!st.showDirectory, action: () => patchSettings({ showDirectory: !st.showDirectory }) },
         { separator: true },
         { label: st.viewMode === 'list' ? 'Exibir como grade' : 'Exibir como lista', icon: st.viewMode === 'list' ? 'grid' : 'list', action: () => patchSettings({ viewMode: st.viewMode === 'list' ? 'grid' : 'list' }) },
-        { label: 'Mostrar pastas entre os arquivos', icon: U.foldersVisible ? 'folder-eye' : 'folder-out', checked: U.foldersVisible, action: () => toggleFoldersVisible() },
-        { label: 'Mostrar arquivos ocultos', icon: 'eye', checked: U.showHidden, action: () => { U.showHidden = !U.showHidden; reloadCurrent(true); } },
+          { label: 'Mostrar arquivos ocultos', icon: 'eye', checked: U.showHidden, action: () => { U.showHidden = !U.showHidden; reloadCurrent(true); } },
       ] },
       { separator: true },
       { label: 'Próximo wallpaper (exibição automática)', icon: 'arrow-right', action: () => slideshowNext(true) },
@@ -3158,6 +3638,7 @@
     if (!entries.length) { toast('Selecione ao menos um arquivo', 'info'); return; }
     U.clipboard = { mode, paths: entries.map((e) => e.path) };
     toast(entries.length + ' item(ns) ' + (mode === 'cut' ? 'recortado(s)' : 'copiado(s)') + ' — use Ctrl+V para colar', 'ok');
+    updateTabsActions();
     renderContent();
   }
   async function pasteInto(destDir) {
@@ -3678,17 +4159,111 @@
     if (proto === 'webdav') return (f.secure ? 'davs://' : 'dav://') + user + host + port + '/' + path;
     return path;
   }
+  function localNetInfo() {
+    const st = U.netStatus || {};
+    const ips = Array.isArray(st.ips) ? st.ips.filter((ip) => ip && !String(ip).startsWith('127.')) : [];
+    const ip = st.primaryIp || ips[0] || '';
+    const mdns = st.mdns || '';
+    const hostname = st.hostname || '';
+    return { ip, ips, mdns, hostname };
+  }
+
   function protocolFieldsHtml(proto, f) {
     f = f || {};
+    const net = localNetInfo();
+    const hostPlaceholder = net.ip || '192.168.0.10';
     const exts = { ftp: 'ftp://usuario@servidor:21/caminho', smb: 'smb://usuario@servidor/recursos', webdav: 'dav(s)://servidor:porta/caminho' };
     return '<div class="form-grid">' +
       '<label class="field"><span>Rótulo</span><input id="cfLabel" class="input" value="' + esc(f.label || '') + '" placeholder="' + ({ ftp: 'Meu FTP', smb: 'Servidor da sala', webdav: 'Nextcloud', cloud: 'Minha nuvem' }[proto] || '') + '"></label>' +
-      (proto !== 'cloud' ? '<label class="field"><span>Servidor / host</span><input id="cfHost" class="input" value="' + esc(f.host || '') + '" placeholder="192.168.0.10"></label>' +
+      (proto !== 'cloud' ? '<label class="field"><span>Servidor / host</span><input id="cfHost" class="input" value="' + esc(f.host || '') + '" placeholder="' + esc(hostPlaceholder) + '"></label>' +
         '<label class="field"><span>Porta (opcional)</span><input id="cfPort" class="input" type="number" value="' + esc(f.port || '') + '" placeholder="' + (proto === 'ftp' ? '21' : proto === 'webdav' ? '5006' : '445') + '"></label>' +
         '<label class="field"><span>Usuário (opcional)</span><input id="cfUser" class="input" value="' + esc(f.user || '') + '"></label>' : '') +
       '<label class="field full"><span>' + (proto === 'cloud' ? 'Pasta local ou URI da conta (gvfs)' : 'Caminho / recurso') + '</span><input id="cfPath" class="input" value="' + esc(f.path || '') + '" placeholder="' + (proto === 'cloud' ? '/run/user/1000/gvfs/... ou /home/usuário/OneDrive' : 'pasta/compartilhada') + '"></label>' +
       (proto === 'webdav' ? '<label class="monitor-opt full"><input type="checkbox" id="cfSecure"' + (f.secure ? ' checked' : '') + '><span class="mon-name">Usar conexão segura (davs:// HTTPS)</span></label>' : '') +
-      '</div><div class="hint">A senha não é salva pelo Wallpcore: o gerenciador de arquivos (gvfs) pede a senha ao abrir a conexão. Ex.: ' + esc(exts[proto] || 'URI do gvfs') + '</div>';
+      '</div><div class="hint">A senha não é salva pelo Wallpcore: o gerenciador de arquivos (gvfs) pede a senha ao abrir a conexão. Ex.: ' + esc(exts[proto] || 'URI do gvfs') +
+      (proto !== 'cloud' && net.ip ? ' · Este PC: <code>' + esc(net.ip) + '</code>' + (net.mdns ? ' / <code>' + esc(net.mdns) + '</code>' : '') : '') + '</div>' +
+      (proto !== 'cloud' ? '<div class="hint" style="margin-top:.45rem"><button type="button" class="btn small" data-tut="' + esc(proto) + '">' + ic('help') + '<span>Como criar ' + esc((proto || '').toUpperCase()) + '? Passo a passo</span></button></div>' : '');
+  }
+
+  function openConnectionTutorial(proto) {
+    const names = { ftp: 'FTP', smb: 'SMB', webdav: 'WebDAV', peer: 'Par do Wallpcore (P2P)' };
+    const p = names[proto] ? proto : 'ftp';
+    const net = localNetInfo();
+    const ipEx = net.ip || '192.168.0.10';
+    const nameEx = net.mdns || 'gamer.local';
+    const hostBox = '<div class="tut-box tut-host"><strong>Este computador agora:</strong> ' +
+      (net.ip ? 'IP <code>' + esc(net.ip) + '</code> <button type="button" class="btn small" data-copy-net="ip">' + ic('copy') + '<span>Copiar IP</span></button>' : '<span>IP não detectado</span>') +
+      (net.mdns ? ' · nome na rede <code>' + esc(net.mdns) + '</code> <button type="button" class="btn small" data-copy-net="mdns">' + ic('copy') + '<span>Copiar nome</span></button>' : '') +
+      '<br><span class="muted-note">O IP pode mudar ao reiniciar o roteador; o nome <code>.local</code> (mDNS/Avahi) tende a continuar o mesmo em aparelhos que o resolvem. Para FTPS, use o certificado com o nome da rede ou deixe o Wallpcore/script atualizar o certificado.</span></div>';
+    const iconOf = (k) => k === 'peer' ? 'peers' : k;
+    const switcher = '<div class="chips-row" style="margin-bottom:.65rem">' + ['ftp', 'smb', 'webdav', 'peer'].map((k) =>
+      '<button type="button" class="btn small' + (k === p ? ' active-state' : '') + '" data-tut-switch="' + k + '">' + ic(iconOf(k)) + '<span>' + esc(names[k]) + '</span></button>'
+    ).join('') + '</div>';
+    let body = '';
+    if (p === 'ftp') {
+      body =
+        '<p>O <strong>FTP</strong> compartilha uma pasta entre computadores/celulares na mesma rede Wi-Fi ou cabo. Um aparelho é o <strong>servidor</strong> (onde ficam os arquivos) e o outro é o <strong>cliente</strong> (o Wallpcore).</p>' +
+        '<ol class="tutorial-steps">' +
+        '<li><strong>Escolha o aparelho servidor e descubra o IP local.</strong> Neste PC: <code>' + esc(ipEx) + '</code>' + (net.mdns ? ' ou <code>' + esc(nameEx) + '</code>' : '') + '. No Linux: <code>hostname -I</code>; no Windows: <code>ipconfig</code>. Os dois aparelhos precisam estar na mesma rede (ex.: <code>192.168.15.x</code>).</li>' +
+        '<li><strong>Instale e inicie um servidor FTP no aparelho escolhido.</strong>' +
+          '<div class="tut-box"><strong>Ubuntu/Debian (vsftpd):</strong><br><code>sudo apt install vsftpd</code><br>Em <code>/etc/vsftpd.conf</code> ajuste: <code>listen=YES</code>, <code>local_enable=YES</code>, <code>write_enable=YES</code>, <code>pasv_enable=YES</code>, <code>pasv_min_port=40000</code>, <code>pasv_max_port=40100</code><br><code>sudo systemctl restart vsftpd</code></div>' +
+          '<div class="tut-box"><strong>Teste rápido com Python (qualquer sistema):</strong><br><code>python3 -m pip install pyftpdlib</code><br><code>python3 -m pyftpdlib -p 2121 -w -d /caminho/da/pasta</code><br>Use a porta <code>2121</code> no Wallpcore neste teste; em produção prefira usuário/senha e um servidor dedicado.</div>' +
+          '<div class="tut-box"><strong>Windows:</strong> instale o FileZilla Server ou ative o servidor FTP no IIS e aponte para a pasta compartilhada.</div>' +
+        '</li>' +
+        '<li><strong>Crie usuário e senha e restrinja a pasta compartilhada.</strong> Evite compartilhar a pasta pessoal inteira; em rede pública não use FTP sem criptografia (prefira FTPS ou SMB/WebDAV com HTTPS).</li>' +
+        '<li><strong>Libere o firewall.</strong> Ubuntu: <code>sudo ufw allow 21/tcp</code> e <code>sudo ufw allow 40000:40100/tcp</code>. Windows: permita as portas TCP 21 e 40000–40100 no Firewall do Windows Defender.</li>' +
+        '<li><strong>Teste de outro aparelho.</strong> No terminal: <code>ftp ' + esc(ipEx) + '</code> ou use o FileZilla com host, porta 21, usuário e senha. Se conectar, o servidor está pronto.</li>' +
+        '<li><strong>Adicione no Wallpcore.</strong> Clique com o botão direito em <strong>FTP</strong> (painel esquerdo) → <strong>Nova conexão FTP…</strong> (ou <strong>Criar… → FTP</strong>). Preencha:<br>• <strong>Rótulo</strong>: nome exibido no painel (ex.: Meu FTP).<br>• <strong>Servidor / host</strong>: <code>' + esc(ipEx) + '</code>' + (net.mdns ? ' (ou <code>' + esc(nameEx) + '</code>, se o outro aparelho resolver mDNS)' : '') + '.<br>• <strong>Porta</strong>: <code>21</code> (ou deixe em branco para o padrão; no teste Python use <code>2121</code>).<br>• <strong>Usuário</strong>: o usuário criado no passo 3 (ou deixe em branco para anônimo).<br>• <strong>Caminho / recurso</strong>: subpasta opcional (ex.: <code>documentos</code>).<br>Clique em <strong>Abrir agora</strong> ou <strong>Salvar nos acessos</strong>.</li>' +
+        '<li><strong>Se não conectar:</strong> confira o IP, se o serviço está rodando (<code>systemctl status vsftpd</code>), firewall/portas passivas, permissões da pasta e se os aparelhos estão na mesma rede. O gvfs do GNOME pede a senha ao abrir; o Wallpcore não salva senhas.</li>' +
+        '</ol>';
+    } else if (p === 'smb') {
+      body =
+        '<p>O <strong>SMB</strong> é o compartilhamento nativo do Windows e também funciona via Samba no Linux/macOS, nas mesmas redes Wi-Fi ou cabo.</p>' +
+        '<ol class="tutorial-steps">' +
+        '<li><strong>No Windows (servidor):</strong> clique com o botão direito na pasta → <strong>Propriedades → Compartilhamento → Compartilhar…</strong>, adicione o usuário e anote o nome do PC/IP (<code>ipconfig</code>). Em <strong>Rede e Internet → Configurações de compartilhamento</strong>, ative descoberta de rede e compartilhamento de arquivos.</li>' +
+        '<li><strong>No Linux (Samba):</strong> <div class="tut-box"><code>sudo apt install samba</code><br>Adicione em <code>/etc/samba/smb.conf</code>:<br><code>[publica]</code><br><code>path = /srv/publica</code><br><code>read only = no</code><br><code>browsable = yes</code><br><code>sudo systemctl restart smbd</code><br><code>sudo smbpasswd -a seu_usuario</code></div></li>' +
+        '<li><strong>Libere o firewall:</strong> porta TCP <code>445</code> (e <code>139</code> apenas em redes legadas). No Windows, permita Compartilhamento de Arquivos e Impressoras.</li>' +
+        '<li><strong>Teste de outro aparelho:</strong> no Linux use <code>smbclient -L //' + esc(ipEx) + ' -U usuario</code>; no Windows, abra <code>\\\\' + esc(ipEx) + '\\publica</code> no Explorador de Arquivos (se o servidor for este PC).</li>' +
+        '<li><strong>Adicione no Wallpcore:</strong> botão direito em <strong>SMB</strong> → <strong>Nova conexão SMB…</strong> (ou <strong>Criar… → SMB</strong>). Preencha:<br>• <strong>Servidor / host</strong>: IP ou nome do PC (ex.: <code>' + esc(ipEx) + '</code>' + (net.mdns ? ', <code>' + esc(nameEx) + '</code>' : '') + ' ou <code>DESKTOP-ABC</code>).<br>• <strong>Porta</strong>: <code>445</code> (opcional).<br>• <strong>Usuário</strong>: usuário do Windows/Samba (em Windows pode ser <code>NOME-DO-PC\\\\usuario</code>).<br>• <strong>Caminho / recurso</strong>: nome do compartilhamento (ex.: <code>publica</code>).<br>Clique em <strong>Abrir agora</strong> ou <strong>Salvar nos acessos</strong>.</li>' +
+        '<li><strong>Se não conectar:</strong> verifique se o PC está ligado/desbloqueado, firewall 445, permissões da pasta, usuário/senha e se ambos estão na mesma rede. A senha é pedida pelo gvfs do GNOME ao abrir; o Wallpcore não a armazena.</li>' +
+        '</ol>';
+    } else if (p === 'webdav') {
+      body =
+        '<p>O <strong>WebDAV</strong> compartilha arquivos via HTTP/HTTPS. É usado por Nextcloud, OwnCloud, Synology, servidores Apache/Nginx e serviços de hospedagem.</p>' +
+        '<ol class="tutorial-steps">' +
+        '<li><strong>Tenha um servidor WebDAV:</strong> no Nextcloud/OwnCloud a URL costuma ser <code>https://nuvem.exemplo/remote.php/dav/files/SEU_USUARIO/</code>; no Synology ative WebDAV em Painel de Controle → Serviços de Arquivo. Para testar localmente: <div class="tut-box"><code>rclone serve webdav /caminho/da/pasta --addr :8080</code></div></li>' +
+        '<li><strong>Descubra servidor, porta e caminho:</strong> se usar HTTPS, marque a opção de conexão segura; a porta padrão HTTPS é <code>443</code> (ou <code>5006</code>/<code>8080</code> conforme o servidor). Em Nextcloud com verificação em duas etapas, crie uma <strong>senha de app</strong> nas configurações de segurança.</li>' +
+        '<li><strong>Libere o firewall</strong> para a porta HTTP/HTTPS escolhida e use certificado válido (evite ignorar avisos de certificado).</li>' +
+        '<li><strong>Teste de outro aparelho:</strong> <code>curl -u usuario:senha -X PROPFIND https://nuvem.exemplo/remote.php/dav/files/usuario/</code> deve responder com status HTTP (200/207).</li>' +
+        '<li><strong>Adicione no Wallpcore:</strong> botão direito em <strong>WebDAV</strong> → <strong>Nova conexão WebDAV…</strong> (ou <strong>Criar… → WebDAV</strong>). Preencha:<br>• <strong>Servidor / host</strong>: domínio/IP sem <code>https://</code> (ex.: <code>nuvem.exemplo</code>).<br>• <strong>Porta</strong>: <code>443</code> para HTTPS (ou a porta do servidor).<br>• <strong>Usuário</strong>: login/e-mail da conta.<br>• <strong>Caminho / recurso</strong>: caminho WebDAV (ex.: <code>remote.php/dav/files/usuario</code>).<br>• Marque <strong>Usar conexão segura (davs:// HTTPS)</strong> quando o servidor usar HTTPS.<br>Clique em <strong>Abrir agora</strong> ou <strong>Salvar nos acessos</strong>.</li>' +
+        '<li><strong>Se não conectar:</strong> confira URL/caminho, porta, HTTPS x HTTP, usuário/senha (ou senha de app), certificado e firewall. O gvfs do GNOME pede a senha ao abrir; o Wallpcore não a armazena.</li>' +
+        '</ol>';
+    } else {
+      body =
+        '<p>O <strong>Par do Wallpcore</strong> conecta dois dispositivos que tenham o Wallpcore Manager instalado na mesma rede local, sem depender de servidor externo.</p>' +
+        '<ol class="tutorial-steps">' +
+        '<li><strong>Instale e abra o Wallpcore Manager nos dois dispositivos</strong> (computadores, notebooks etc.) conectados à mesma rede Wi-Fi ou cabo.</li>' +
+        '<li><strong>Aguarde a descoberta automática:</strong> cada instância se anuncia na rede local (UDP) e os pares aparecem sozinhos em <strong>Rede local</strong> em até ~5 segundos.</li>' +
+        '<li><strong>Pareie:</strong> clique com o botão direito no par → <strong>Parear…</strong>. Se o outro dispositivo definiu uma senha de pareamento, informe-a. O Wallpcore nunca conecta a um par que seja ele mesmo.</li>' +
+        '<li><strong>Defina permissões:</strong> no dispositivo que compartilha, escolha a pasta raiz e se os pares podem apenas ler ou também gravar. Use <strong>Configurações → Rede local</strong> para nome, senha e permissão.</li>' +
+        '<li><strong>Use os arquivos:</strong> botão direito no par → <strong>Abrir arquivos do par</strong>, <strong>Sincronizar pasta do par…</strong> ou <strong>Enviar arquivos da seleção…</strong>.</li>' +
+        '<li><strong>Não apareceu automaticamente?</strong> Verifique se o firewall permite a porta TCP do app (padrão <code>47830</code>) e a descoberta UDP, se o roteador não tem isolamento de clientes (AP isolation) e se estão na mesma sub-rede. Como alternativa use <strong>Criar… → Par do Wallpcore (por IP)</strong> com o IP e a porta mostrados em <strong>Rede local → Dispositivo</strong> no outro aparelho.</li>' +
+        '</ol>';
+    }
+    body += '<div class="tut-warn">O Wallpcore usa o gvfs do GNOME para conexões FTP/SMB/WebDAV e o gerenciador de senhas do sistema quando necessário. Senhas não são gravadas pelo app.</div>';
+    openModal({
+      title: 'Como criar ' + names[p] + ' · Passo a passo',
+      icon: iconOf(p), size: 'wide',
+      bodyHtml: switcher + '<div class="tutorial">' + hostBox + body + '</div>',
+      footHtml: '<button type="button" class="btn ghost-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button><button type="button" class="btn accent-btn" id="tutCreate">' + ic('plus') + '<span>' + (p === 'peer' ? 'Criar par por IP…' : 'Nova conexão ' + names[p] + '…') + '</span></button>',
+    });
+    $$('[data-tut-switch]', $('#modalBody')).forEach((b) => b.onclick = () => openConnectionTutorial(b.dataset.tutSwitch));
+    $$('[data-copy-net]', $('#modalBody')).forEach((b) => b.onclick = () => {
+      const val = b.dataset.copyNet === 'mdns' ? net.mdns : net.ip;
+      if (val) copyText(val);
+    });
+    const createBtn = $('#tutCreate');
+    if (createBtn) createBtn.onclick = () => { closeModal(); if (p === 'peer') openCreateConnectionDialog('peer'); else openProtocolDialog(p); };
   }
   async function addSideItem(item) {
     const list = (U.settings.leftItems || []).slice();
@@ -3707,6 +4282,8 @@
       footHtml: '<button type="button" class="btn ghost-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Cancelar</button><button type="button" class="btn" id="cfOpenNow">' + ic('open') + '<span>Abrir agora</span></button><button type="button" class="btn accent-btn" id="cfSave">' + ic('plus') + '<span>Salvar nos acessos</span></button>',
     });
     const read = () => ({ label: $('#cfLabel').value.trim(), host: $('#cfHost').value.trim(), port: $('#cfPort').value.trim(), user: $('#cfUser').value.trim(), path: $('#cfPath').value.trim(), secure: $('#cfSecure') ? $('#cfSecure').checked : false });
+    const tutBtn = $('#modalBody [data-tut]');
+    if (tutBtn) tutBtn.onclick = () => openConnectionTutorial(tutBtn.dataset.tut);
     const save = async () => {
       const f = read(); if (proto !== 'cloud' && !f.host) { toast('Informe o servidor/host', 'info'); return null; }
       const uri = buildUri(proto, f);
@@ -3734,10 +4311,12 @@
     const renderFields = () => {
       const host = $('#ccFields');
       if (cur === 'peer') {
-        host.innerHTML = '<div class="form-grid"><label class="field"><span>IP / host do outro dispositivo</span><input id="ccHost" class="input" placeholder="192.168.0.20"></label><label class="field"><span>Porta</span><input id="ccPort" class="input" type="number" value="' + ((U.netStatus && U.netStatus.port) || 47830) + '"></label><label class="field full"><span>Senha do par (opcional)</span><input id="ccPass" class="input" type="text" autocomplete="off"></label></div><div class="hint">Adiciona o par manualmente e tenta parear na hora. Use quando a descoberta automática não achar o dispositivo.</div>';
+        host.innerHTML = '<div class="form-grid"><label class="field"><span>IP / host do outro dispositivo</span><input id="ccHost" class="input" placeholder="192.168.0.20"></label><label class="field"><span>Porta</span><input id="ccPort" class="input" type="number" value="' + ((U.netStatus && U.netStatus.port) || 47830) + '"></label><label class="field full"><span>Senha do par (opcional)</span><input id="ccPass" class="input" type="text" autocomplete="off"></label></div><div class="hint">Adiciona o par manualmente e tenta parear na hora. Use quando a descoberta automática não achar o dispositivo. <button type="button" class="btn small" data-tut="peer">' + ic('help') + '<span>Como criar? Passo a passo</span></button></div>';
       } else {
         host.innerHTML = protocolFieldsHtml(cur, {});
       }
+      const tb = host.querySelector('[data-tut]');
+      if (tb) tb.onclick = () => openConnectionTutorial(tb.dataset.tut);
     };
     renderFields();
     $$('[data-cctype]', $('#ccTypes')).forEach((b) => b.onclick = () => { cur = b.dataset.cctype; $$('[data-cctype]').forEach((x) => x.classList.toggle('active-state', x === b)); renderFields(); });
@@ -3949,6 +4528,7 @@
     '• Abas: Imagens, Vídeos, Áudio, Documentos e Apps (.deb/.sh instaláveis; pacotes já instalados são ocultados).',
     '• Painel direito: prévia com play/pause/stop/mudo/volume/velocidade/tela cheia/captura, nome do arquivo, detalhes, aplicação (monitores/áreas de trabalho), exibição automática e conversão.',
     '• Wallpaper: imagens via gsettings; vídeos via extensão GNOME (mpv em segundo plano) com aceleração por hardware ou CPU (GPU=0).',
+    '• Aparência da janela: Configurações > Aparência da janela permite fundo translúcido com blur (aplicado pela extensão GNOME) e usar ícones/pastas do tema do sistema.',
     '• Rede local P2P: cada instância é par e anfitriã ao mesmo tempo. A descoberta é automática (UDP 47820); o pareamento usa senha opcional e a escrita é liberada por dispositivo.',
     '• Atalhos: Alt+F (painel esquerdo), Alt+Y (painel direito), Alt+M (menu superior), F11 (tela cheia), Ctrl+F (busca), F5 (atualizar), F2 (renomear), Delete (lixeira), Shift+Delete (excluir permanente), Ctrl+C/X/V/D, Ctrl+Shift+K (janela de atalhos).',
     '',
@@ -3985,7 +4565,7 @@
       const w = env.wallpaper || {};
       openModal({
         title: 'Suporte a vídeo (extensão GNOME)', icon: 'video', size: 'wide',
-        bodyHtml: '<p style="font-size:.92rem;line-height:1.5">O vídeo de papel de parede é desenhado pela extensão GNOME <code>wpcore-video@wpcore</code> (v7), que executa o <strong>mpv</strong> em segundo plano e desenha os quadros atrás dos ícones. O Wallpcore instala/atualiza a extensão automaticamente em <code>~/.local/share/gnome-shell/extensions/</code>.</p>' +
+        bodyHtml: '<p style="font-size:.92rem;line-height:1.5">O vídeo de papel de parede é desenhado pela extensão GNOME <code>wpcore-video@wpcore</code> (v' + esc(w.extensionVersion || 9) + '), que executa o <strong>mpv</strong> em segundo plano, desenha os quadros atrás dos ícones e também aplica o blur de fundo na janela transparente do gerenciador. O Wallpcore instala/atualiza a extensão automaticamente em <code>~/.local/share/gnome-shell/extensions/</code>.</p>' +
           '<div class="kv"><span class="k">Instalada</span><span class="v">' + (w.installed ? 'sim' : 'não') + '</span><span class="k">Habilitada</span><span class="v">' + (w.enabled ? 'sim' : 'não') + '</span><span class="k">Ativa (D-Bus)</span><span class="v">' + (w.active ? 'sim' : 'não') + '</span><span class="k">Pasta</span><span class="v">' + esc(w.extensionDir || '') + '</span></div>' +
           '<div class="hint">' + ic('info') + ' Depois de instalar ou atualizar a extensão, faça logout/login (ou reinicie a sessão GNOME) para carregar o código novo. Alternativas: ' + (env.gnome ? esc(env.gnome) : 'GNOME') + ' · sessão ' + esc(env.sessionType || '?') + '.</div>',
         footHtml: '<button type="button" class="btn ghost-btn" id="hvRefresh">' + ic('refresh') + '<span>Atualizar status</span></button><button type="button" class="btn accent-btn" id="hvInstall">' + ic('download') + '<span>Instalar/atualizar extensão</span></button>',
@@ -4004,13 +4584,80 @@
     }
   }
 
+  async function windowAppearanceDialog() {
+    // Atualiza o estado real da extensão/blur antes de abrir o diálogo.
+    try {
+      const env = await rpc('env.detect');
+      if (env) {
+        U.env = env;
+        if (env.gnomeInfo && env.gnomeInfo.icons) U.themeIcons = env.gnomeInfo.icons;
+      }
+    } catch (_) {}
+    const st = U.settings || {};
+    const g = (U.env && U.env.gnomeInfo) || {};
+    const w = (U.env && U.env.wallpaper) || {};
+    const alpha = Math.round(Math.max(0.35, Math.min(1, Number(st.windowOpacity) || 0.86)) * 100);
+    const radius = Math.max(8, Math.min(96, Number(st.windowBlurRadius) || 32));
+    const blurStatus = w.active
+      ? (w.outdated ? 'extensão antiga em execução — faça logout/login para carregar a v' + (w.extensionVersion || 9) : 'ativa (v' + (w.extensionVersion || 9) + ')')
+      : 'extensão inativa no momento — o blur será aplicado ao entrar na sessão';
+    const gex = g.extensions || {};
+    const bms = gex.blurMyShell || {};
+    const dhv = gex.dhruva || {};
+    const extLine = 'Blur my Shell: ' + (bms.installed ? (bms.enabled ? 'ativa' : 'instalada') + ' · raio ' + Math.round(Number(bms.radius) || 30) + ' px · brilho ' + (Number(bms.brightness) || 0.6).toFixed(2) : 'ausente') +
+      ' · Dhruva: ' + (dhv.installed ? (dhv.enabled ? 'ativa' : 'instalada') + ' · raio ' + Math.round(Number(dhv.borderRadius) || 18) + ' px · opacidade ' + Math.round(Number(dhv.backgroundOpacity) || 75) + '%' : 'ausente');
+    openModal({
+      title: 'Aparência da janela', icon: 'monitor', size: 'narrow',
+      bodyHtml:
+        '<label class="monitor-opt"><input type="checkbox" id="waTransparent"' + (st.windowTransparent ? ' checked' : '') + '><span class="mon-name">Janela translúcida (fundo do desktop visível)</span></label>' +
+        '<label class="monitor-opt"><input type="checkbox" id="waBlur"' + (st.windowBlur !== false ? ' checked' : '') + '><span class="mon-name">Blur atrás da janela (vidro fosco) pela extensão GNOME</span></label>' +
+        '<div class="field"><span>Opacidade do fundo: <strong id="waAlphaVal">' + alpha + '%</strong></span><input id="waAlpha" class="input" type="range" min="35" max="100" step="1" value="' + alpha + '"></div>' +
+        '<div class="field"><span>Raio do blur: <strong id="waRadiusVal">' + radius + ' px</strong></span><input id="waRadius" class="input" type="range" min="8" max="96" step="2" value="' + radius + '"></div>' +
+        '<label class="monitor-opt"><input type="checkbox" id="waSysIcons"' + (st.systemIcons ? ' checked' : '') + '><span class="mon-name">Usar ícones do tema do GNOME (' + esc(g.iconTheme || 'Adwaita') + ') com fallback</span></label>' +
+        '<div class="hint">' + ic('info') + ' Extensão de vídeo/blur: ' + esc(blurStatus) + '. O tema de ícones e as pastas localizadas (user-dirs.dirs) são lidos do GNOME automaticamente. Personalizações lidas das extensões: ' + esc(extLine) + '.</div>',
+      footHtml: '<button type="button" class="btn ghost-btn" id="waCancel">Cancelar</button><button type="button" class="btn accent-btn" id="waOk">' + ic('check') + '<span>Aplicar</span></button>',
+      onClose: () => applyVisualSettings(),
+    });
+    const syncPreview = () => {
+      const on = $('#waTransparent').checked;
+      document.documentElement.classList.toggle('window-transparent', on);
+      document.body.classList.toggle('window-transparent', on);
+      document.documentElement.style.setProperty('--win-alpha', (Math.max(35, Math.min(100, Number($('#waAlpha').value) || 86)) / 100).toFixed(2));
+      $('#waAlphaVal').textContent = $('#waAlpha').value + '%';
+      $('#waRadiusVal').textContent = $('#waRadius').value + ' px';
+    };
+    ['waTransparent', 'waBlur', 'waAlpha', 'waRadius', 'waSysIcons'].forEach((id) => {
+      const el = $('#' + id); if (el) el.addEventListener('input', syncPreview);
+    });
+    $('#waCancel').onclick = closeModal;
+    $('#waOk').onclick = async () => {
+      try {
+        await patchSettings({
+          windowTransparent: $('#waTransparent').checked,
+          windowBlur: $('#waBlur').checked,
+          windowOpacity: Math.max(0.35, Math.min(1, Number($('#waAlpha').value) / 100)),
+          windowBlurRadius: Math.max(8, Math.min(96, Number($('#waRadius').value) || 32)),
+          systemIcons: $('#waSysIcons').checked,
+        });
+        closeModal();
+        renderLeft(); renderContent(); renderRight();
+        toast('Aparência da janela atualizada', 'ok');
+      } catch (e) { toast(e.message || String(e), 'error'); }
+    };
+  }
+
   async function envDialog() {
-    try { U.env = await rpc('env.detect'); } catch (_) {}
+    try {
+      U.env = await rpc('env.detect');
+      U.themeIcons = (U.env && U.env.gnomeInfo && U.env.gnomeInfo.icons) || U.themeIcons;
+      applyVisualSettings();
+    } catch (_) {}
     const env = U.env || {}; const caps = env.capabilities || {}; const w = env.wallpaper || {};
+    const gi = env.gnomeInfo || {};
     openModal({
       title: 'Ambiente e diagnóstico', icon: 'sliders', size: 'wide',
       bodyHtml: '<div class="kv">' +
-        [['Sessão', env.sessionType], ['Desktop', env.desktop], ['Wayland', env.wayland ? 'sim' : 'não'], ['GNOME', env.gnome], ['GPUs', (env.gpus || []).join(', ') || 'nenhuma detectada'], ['NVIDIA', env.nvidia ? 'sim' : 'não'], ['Extensão vídeo', (w.installed ? 'instalada' : 'ausente') + ' · ' + (w.enabled ? 'habilitada' : 'desabilitada') + ' · ' + (w.active ? 'ativa' : 'inativa')]]
+        [['Sessão', env.sessionType], ['Desktop', env.desktop], ['Wayland', env.wayland ? 'sim' : 'não'], ['GNOME', env.gnome], ['Tema GNOME', (gi.iconTheme || '—') + (gi.dark ? ' · escuro' : ' · claro')], ['Extensões visuais', ((gi.extensions || {}).blurMyShell && gi.extensions.blurMyShell.installed ? 'Blur my Shell' + (gi.extensions.blurMyShell.enabled ? ' (ativa)' : ' (instalada)') : 'Blur my Shell ausente') + ' · ' + ((gi.extensions || {}).dhruva && gi.extensions.dhruva.installed ? 'Dhruva' + (gi.extensions.dhruva.enabled ? ' (ativa)' : ' (instalada)') : 'Dhruva ausente')], ['GPUs', (env.gpus || []).join(', ') || 'nenhuma detectada'], ['NVIDIA', env.nvidia ? 'sim' : 'não'], ['Extensão vídeo', (w.installed ? 'instalada' : 'ausente') + ' · ' + (w.enabled ? 'habilitada' : 'desabilitada') + ' · ' + (w.active ? 'ativa' : 'inativa') + (w.extensionVersion ? ' (v' + w.extensionVersion + ')' : '')]]
           .map(([k, v]) => '<span class="k">' + esc(k) + '</span><span class="v">' + esc(String(v == null || v === '' ? '—' : v)) + '</span>').join('') + '</div>' +
         '<div><div class="hint" style="margin-bottom:.3rem">Ferramentas e recursos</div><div class="chips-row">' + Object.keys(caps).map((k) => '<span style="display:inline-flex;align-items:center;gap:.25rem;padding:.2rem .5rem;border:1px solid var(--border-color);border-radius:99px;font-size:.76rem" class="' + (caps[k] ? 'badge-ok' : 'badge-danger') + '">' + ic(caps[k] ? 'check' : 'close') + esc(k) + '</span>').join('') + '</div></div>' +
         '<div class="hint">Aceleração de vídeo (hwdec): ' + (env.hwdecOptions || []).map((o) => esc(o.label)).join(' · ') + '. Em GPUs antigas ou drivers problemáticos, escolha "Desativado — CPU (GPU=0)" em Configurações → Aceleração por hardware.</div>',
@@ -4294,12 +4941,11 @@
   function renderStaticButtons() {
     const set = (id, iconName) => { const el = $('#' + id); if (el) el.innerHTML = ic(iconName); };
     set('backBtn', 'chevron-left'); set('forwardBtn', 'chevron-right');
-    set('downBtn', 'arrow-down'); set('upBtn', 'chevron-up'); set('homeBtn', 'home');
-    set('newFolderBtn', 'plus'); set('refreshBtn', 'refresh');
-    set('viewToggleBtn', U.settings && U.settings.viewMode === 'list' ? 'grid' : 'list');
-    set('pasteBtn', 'paste'); set('folderToggleBtn', 'folder-eye');
+    set('downBtn', 'arrow-down'); set('homeBtn', 'home');
+    set('copyAddrBtn', 'copy');
+    set('searchIcon', 'search'); set('zoomOutBtn', 'zoom-out'); set('zoomInBtn', 'zoom-in');
     set('collapseLeftBtn', 'chevron-left'); set('collapseRightBtn', 'chevron-right');
-    set('accentBtn', 'palette'); set('themeBtn', 'sun');
+    set('accentBtn', 'palette'); set('bgColorBtn', 'brush-window'); set('gearBtn', 'settings');
     set('modalCloseBtn', 'close');
     updateTabsActions();
   }
@@ -4379,6 +5025,37 @@
     };
     return map[combo] || '';
   }
+  function moveSelectionByKey(key) {
+    const grid = $('#grid');
+    if (!grid || grid.hidden) return false;
+    let list = Array.from(grid.querySelectorAll('.card')).map((c) => entryByPath(c.dataset.path)).filter(Boolean);
+    if (!list.length) list = (U.visible || []).filter((e) => e && e.path);
+    if (!list.length) return false;
+    const idxOf = (p) => list.findIndex((e) => e.path === p);
+    let cur = U.anchor ? idxOf(U.anchor) : -1;
+    if (cur < 0) { for (const p of U.selection) { const i = idxOf(p); if (i >= 0) { cur = i; break; } } }
+    const isList = U.settings && U.settings.viewMode === 'list';
+    let cols = 1;
+    if (!isList) {
+      const gtc = getComputedStyle(grid).gridTemplateColumns || '';
+      cols = Math.max(1, gtc.split(/\s+/).filter((x) => x && x !== 'none').length);
+    }
+    let next = 0;
+    if (cur < 0) next = 0;
+    else if (key === 'ArrowRight') next = cur + 1;
+    else if (key === 'ArrowLeft') next = cur - 1;
+    else if (key === 'ArrowDown') next = cur + cols;
+    else if (key === 'ArrowUp') next = cur - cols;
+    next = Math.max(0, Math.min(list.length - 1, next));
+    if (next === cur && U.selection.has(list[next].path)) return true;
+    const entry = list[next];
+    selectSingle(entry);
+    renderSelectionDependent();
+    setPreview(entry);
+    const card = Array.from(grid.querySelectorAll('.card')).find((c) => c.dataset.path === entry.path);
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return true;
+  }
   function onGlobalKeyDown(ev) {
     if (handleShortcutCapture(ev)) return;
     // Alt+F4: fecha a prévia em tela cheia antes de deixar o sistema fechar a janela
@@ -4404,6 +5081,12 @@
     const modalOpen = $('#modalBackdrop') && !$('#modalBackdrop').hidden;
     if (ev.key === 'F11') { ev.preventDefault(); handleShortcutAction('fullscreen', ev); return; }
     if (inField || modalOpen) return;
+    // Setas navegam entre todos os arquivos exibidos (grade/lista), atualizando seleção e prévia.
+    if (!ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !U.dropdown && !U.ctx &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(ev.key) &&
+        ['files', 'category', 'search'].includes(U.view)) {
+      if (moveSelectionByKey(ev.key)) { ev.preventDefault(); ev.stopPropagation(); return; }
+    }
     // Navegação estilo navegador: Alt+← volta, Alt+→ avança, Alt+↑ sobe até a raiz, Alt+↓ volta à última pasta vista.
     if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(ev.key)) {
       ev.preventDefault(); ev.stopPropagation();
@@ -4542,13 +5225,29 @@
     click('backBtn', goBack);
     click('forwardBtn', goForward);
     click('downBtn', goDown);
-    click('upBtn', goUp);
     click('homeBtn', navigateHome);
+    click('copyAddrBtn', () => { const addr = (U.view === 'files' || U.view === 'category') ? (U.dir || '') : ''; if (addr) return copyText(addr); toast('Nenhum diretório para copiar nesta tela', 'info'); });
+    const addrTailBtn = $('#addrTail');
+    if (addrTailBtn) {
+      addrTailBtn.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const addr = addrTailBtn.dataset.addr || ((U.view === 'files' || U.view === 'category') ? (U.dir || '') : '');
+        if (addr) copyText(addr); else toast('Nenhum diretório para copiar nesta tela', 'info');
+      });
+      addrTailBtn.addEventListener('contextmenu', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        showContext(e.clientX, e.clientY, [
+          { label: 'Copiar caminho', icon: 'copy', action: () => copyText(U.dir || '') },
+          { label: 'Abrir no gerenciador do sistema', icon: 'open', action: () => openExternal(U.dir || '') },
+          { label: 'Atualizar', icon: 'refresh', action: () => reloadCurrent(true) },
+        ]);
+      });
+    }
     click('newFolderBtn', newFolderDialog);
     click('refreshBtn', async () => { await loadLeftData(); await reloadCurrent(true); });
     click('viewToggleBtn', async () => { await patchSettings({ viewMode: U.settings.viewMode === 'list' ? 'grid' : 'list' }); renderStaticButtons(); renderContent(); });
-    click('folderToggleBtn', () => toggleFoldersVisible());
     click('pasteBtn', pasteAction);
+    click('copyBtn', () => clipboardAction('copy'));
     setupPanelResizers();
     const bc = $('#breadcrumb');
     if (bc) {
@@ -4634,9 +5333,11 @@
   // ------------------------------------------------------------------ TIMERS
   function startTimers() {
     if (U.timers.net) clearInterval(U.timers.net);
-    U.timers.net = setInterval(() => { if (!document.hidden) loadNetwork().catch(() => {}); }, 5000);
+    U.timers.net = setInterval(() => { if (!document.hidden) loadNetwork().catch(() => {}); }, 8000);
+    if (U.timers.storage) clearInterval(U.timers.storage);
+    U.timers.storage = setInterval(() => { if (!document.hidden) pollStorages(); }, 10000);
     if (U.timers.pause) clearInterval(U.timers.pause);
-    U.timers.pause = setInterval(() => { if (!document.hidden) checkPauseState(); }, 15000);
+    U.timers.pause = setInterval(() => { if (!document.hidden) checkPauseState(); }, 20000);
     if (U.timers.jobs) { clearInterval(U.timers.jobs); U.timers.jobs = null; }
     loadJobs().then(() => { if (jobsRunning()) startJobsPolling(); }).catch(() => {});
   }
@@ -4649,6 +5350,7 @@
       U.settings = U.app.settings;
       U.home = U.app.home || U.home;
       try { U.env = await rpc('env.detect'); } catch (_) { U.env = null; }
+      U.themeIcons = (U.env && U.env.gnomeInfo && U.env.gnomeInfo.icons) || null;
     } catch (e) {
       $('#empty').hidden = false;
       $('#empty').innerHTML = '<div class="empty-icon">' + ic('info') + '</div><h2>Não foi possível conectar ao motor</h2><p>' + esc(e.message || String(e)) + '</p>';
@@ -4656,8 +5358,10 @@
     }
     syncSlideshowFromSettings();
     if (!U.netSig) U.netSig = null;
-    // Todas as seções recolhíveis do painel esquerdo iniciam recolhidas a cada inicialização.
+    // Todas as seções recolhíveis dos painéis esquerdo e direito iniciam recolhidas
+    // a cada inicialização (não são persistidas entre execuções).
     U.sidebarSections = {};
+    U.rightSections = {};
     bindGlobalEvents();
     renderChrome();
     await loadLeftData();
@@ -4674,8 +5378,9 @@
     resumeSlideshow().catch(() => {});
     // primeira verificação de pausa após alguns segundos
     setTimeout(() => { checkPauseState(); }, 4000);
-    // revalida o diretório quando a janela volta ao foco
-    window.addEventListener('focus', () => { if (U.view === 'files') loadDir(U.dir, true).catch(() => {}); });
+    // revalida o diretório quando a janela volta ao foco e atualiza dispositivos
+    window.addEventListener('focus', () => { if (U.view === 'files') loadDir(U.dir, true).catch(() => {}); pollStorages(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollStorages(); });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

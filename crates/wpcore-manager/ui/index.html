@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-theme="dark">
+<html lang="pt-BR" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -15,37 +15,20 @@
         <div class="brand-badge" id="brandBtn" title="Wallpcore Manager V1.2">
           <img src="/logo.svg" alt="Wallpcore" class="brand-logo" draggable="false" onerror="this.onerror=null;this.src='/logo.png'">
         </div>
-        <nav class="menu-items" id="menuItems"></nav>
+        <nav class="menu-items" id="menuItems" aria-label="Opções do aplicativo"></nav>
       </div>
       <div class="menubar-right" id="menubarRight">
-        <div class="search-wrap" title="Pesquisar arquivos (Ctrl+F)">
-          <span id="searchIcon"></span>
-          <input id="searchInput" class="search-input" type="text" placeholder="Pesquisar arquivos…" autocomplete="off" spellcheck="false">
+        <div class="menu-group">
+          <button type="button" class="icon-btn" id="themeBtn" title="Alternar tema claro/escuro"></button>
         </div>
         <div class="menu-group">
-          <button class="menu-btn" id="sortBtn" title="Listar por…"></button>
-        </div>
-        <button class="icon-btn" id="sortDirBtn" title="Direção da ordenação"></button>
-        <div class="menu-group">
-          <button class="menu-btn" id="displayModeBtn" title="Modo de exibição"></button>
+          <button type="button" class="menu-btn" id="scaleBtn" title="Escala da interface (aumentar/diminuir tudo)" aria-haspopup="menu"></button>
         </div>
         <div class="menu-group">
-          <button class="icon-btn" id="accentBtn" title="Cor do tema"></button>
+          <button type="button" class="icon-btn" id="accentBtn" title="Paleta de cores do tema"></button>
         </div>
         <div class="menu-group">
-          <button class="icon-btn" id="themeBtn" title="Alternar tema claro/escuro"></button>
-        </div>
-        <div class="menu-group">
-          <button class="menu-btn" id="scaleBtn" title="Escala da interface"></button>
-        </div>
-        <div class="zoom-control" title="Zoom dos arquivos (tamanho das miniaturas)">
-          <button class="icon-btn" id="zoomOutBtn" title="Reduzir zoom"></button>
-          <input type="range" id="zoomRange" class="zoom-range" min="60" max="200" step="10" value="100" aria-label="Zoom dos arquivos">
-          <button class="icon-btn" id="zoomInBtn" title="Aumentar zoom"></button>
-          <span class="zoom-value" id="zoomValue">100%</span>
-        </div>
-        <div class="menu-group">
-          <button class="icon-btn" id="helpBtn" title="Ajuda"></button>
+          <button type="button" class="icon-btn" id="bgColorBtn" title="Cor de fundo da interface"></button>
         </div>
       </div>
     </header>
@@ -69,23 +52,42 @@
       <div class="panel-resizer left-resizer" id="leftResizer" title="Arraste para redimensionar o painel esquerdo" role="separator" aria-orientation="vertical"></div>
 
       <section class="center-stage">
-        <div class="tabs-bar" id="tabsBar" aria-label="Categorias e ações">
+        <div class="tabs-bar" id="tabsBar" aria-label="Categorias">
           <div class="tabs-left" id="tabsLeft" role="tablist" aria-label="Categorias"></div>
-          <div class="nav-actions tabs-actions" id="tabsActions">
-            <button class="icon-btn" id="newFolderBtn" title="Nova pasta (Ctrl+Shift+N)"></button>
-            <button class="icon-btn" id="refreshBtn" title="Atualizar pasta (F5)"></button>
-            <button class="icon-btn" id="viewToggleBtn" title="Alternar grade / lista"></button>
-            <button class="icon-btn" id="pasteBtn" title="Colar (Ctrl+V)"></button>
-            <button class="icon-btn" id="folderToggleBtn" title="Mostrar pastas entre os arquivos"></button>
-          </div>
         </div>
         <div class="nav-bar" id="navBar">
-          <button class="icon-btn" id="backBtn" title="Voltar para a pasta anterior (Alt+←)"></button>
-          <button class="icon-btn" id="forwardBtn" title="Avançar para a pasta seguinte (Alt+→)"></button>
-          <button class="icon-btn" id="downBtn" title="Voltar à última pasta vista (Alt+↓)"></button>
-          <button class="icon-btn" id="upBtn" title="Subir para a pasta pai / raiz (Alt+↑)"></button>
-          <button class="icon-btn" id="homeBtn" title="Início (/home)"></button>
-          <div class="breadcrumb" id="breadcrumb"></div>
+          <div class="nav-left">
+            <button class="icon-btn" id="backBtn" title="Voltar para a pasta anterior (Alt+←)"></button>
+            <button class="icon-btn" id="forwardBtn" title="Avançar para a pasta seguinte (Alt+→)"></button>
+            <button class="icon-btn" id="downBtn" title="Voltar à última pasta vista (Alt+↓)"></button>
+            <button class="icon-btn" id="refreshBtn" title="Atualizar pasta (F5)"></button>
+            <button class="icon-btn" id="copyAddrBtn" title="Copiar endereço"></button>
+            <button class="icon-btn" id="homeBtn" title="Início (/home)"></button>
+          </div>
+          <div class="addr-area" id="addrArea">
+            <div class="breadcrumb" id="breadcrumb"></div>
+            <button type="button" class="addr-tail" id="addrTail" title="Clique para copiar o caminho completo"></button>
+          </div>
+          <div class="nav-actions-right" id="tabsActions">
+            <div class="search-wrap" title="Pesquisar arquivos (Ctrl+F)">
+              <span id="searchIcon"></span>
+              <input id="searchInput" class="search-input" type="text" placeholder="Pesquisar…" autocomplete="off" spellcheck="false">
+            </div>
+            <button class="menu-btn sort-btn" id="sortBtn" title="Ordenar por…"></button>
+            <button class="icon-btn" id="sortDirBtn" title="Direção da ordenação"></button>
+            <button class="icon-btn" id="newFolderBtn" title="Nova pasta (Ctrl+Shift+N)"></button>
+            <button class="icon-btn" id="viewToggleBtn" title="Alternar grade / lista"></button>
+            <button class="icon-btn" id="copyBtn" title="Copiar arquivo/pasta (Ctrl+C)"></button>
+            <button class="icon-btn" id="pasteBtn" title="Colar arquivo/pasta (Ctrl+V)"></button>
+            <div class="zoom-control" title="Zoom dos arquivos (tamanho das miniaturas)">
+              <button class="icon-btn" id="zoomOutBtn" title="Reduzir zoom"></button>
+              <input type="range" id="zoomRange" class="zoom-range" min="60" max="200" step="10" value="100" aria-label="Zoom dos arquivos">
+              <button class="icon-btn" id="zoomInBtn" title="Aumentar zoom"></button>
+              <span class="zoom-value" id="zoomValue">100%</span>
+            </div>
+            <span class="nav-sep" aria-hidden="true"></span>
+            <button type="button" class="icon-btn" id="gearBtn" title="Modos de exibição, tema, escala e ajuda" aria-haspopup="menu"></button>
+          </div>
         </div>
         <div class="scanbar" id="scanbar"><div class="scanbar-fill" id="scanbarFill"></div></div>
         <div class="content" id="content">
@@ -107,7 +109,7 @@
 
       <aside class="panel right-panel" id="rightPanel" aria-label="Painel direito">
         <div class="panel-header">
-          <span class="panel-title"><span id="rightPanelIcon"></span><span class="ui-text">Prévia e ações</span></span>
+          <span class="panel-title"><span id="rightPanelIcon"></span><span class="ui-text">Prévias e Ações</span></span>
           <div class="panel-controls">
             <button class="mini-btn" id="collapseRightBtn" title="Retrair/Expandir painel direito (Alt+Y)"></button>
           </div>

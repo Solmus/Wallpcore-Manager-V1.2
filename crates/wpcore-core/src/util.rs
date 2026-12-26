@@ -6,10 +6,12 @@ pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
+pub fn config_dir_home() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| home().join(".config"))
+}
+
 pub fn config_dir() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| home().join(".config"))
-        .join("wpcore-manager")
+    config_dir_home().join("wpcore-manager")
 }
 
 pub fn data_dir() -> PathBuf {

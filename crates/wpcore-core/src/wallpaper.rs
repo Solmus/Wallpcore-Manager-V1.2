@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use crate::util;
 
 pub const EXT_UUID: &str = "wpcore-video@wpcore";
+pub const EXT_VERSION: u64 = 9;
 const DBUS_DEST: &str = "org.gnome.Wpcore.Wallpaper";
 const DBUS_PATH: &str = "/org/gnome/Wpcore/Wallpaper";
 
@@ -76,20 +77,67 @@ pub fn dbus_active() -> bool {
         .unwrap_or(false)
 }
 
+/// Extrai a string de uma resposta do gdbus no formato `('texto',)`.
+fn parse_gdbus_string(out: &str) -> Option<String> {
+    let t = out.trim();
+    let inner = t
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(t)
+        .trim();
+    let inner = inner.strip_suffix(',').unwrap_or(inner).trim();
+    if !inner.starts_with('\'') {
+        return None;
+    }
+    let mut result = String::new();
+    let mut escaped = false;
+    for ch in inner[1..].chars() {
+        if escaped {
+            result.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '\'' {
+            break;
+        } else {
+            result.push(ch);
+        }
+    }
+    Some(result)
+}
+
+fn extension_status_value() -> Option<Value> {
+    let raw = call_method("GetStatus", &[]).ok()?;
+    let inner = parse_gdbus_string(&raw)?;
+    serde_json::from_str(&inner).ok()
+}
+
+fn running_extension_version() -> Option<u64> {
+    extension_status_value().map(|v| v.get("version").and_then(|x| x.as_u64()).unwrap_or(0))
+}
+
 pub fn status() -> Value {
     let installed = ext_dir().join("extension.js").exists();
     let enabled = util::run("gsettings", &["get", "org.gnome.shell", "enabled-extensions"])
         .map(|s| s.contains(EXT_UUID))
         .unwrap_or(false);
-    let active = dbus_active();
-    let state = call_method("GetStatus", &[])
-        .ok()
+    let status_val = extension_status_value();
+    let active = dbus_active() || status_val.is_some();
+    let running_version = status_val
+        .as_ref()
+        .map(|v| v.get("version").and_then(|x| x.as_u64()).unwrap_or(0))
+        .unwrap_or(0);
+    let state = status_val
+        .map(|v| v.to_string())
         .unwrap_or_default();
     json!({
         "installed": installed,
         "enabled": enabled,
         "active": active,
         "state": state,
+        "extensionVersion": EXT_VERSION,
+        "runningVersion": running_version,
+        "outdated": active && running_version < EXT_VERSION,
         "extensionDir": ext_dir().to_string_lossy(),
     })
 }
@@ -232,8 +280,16 @@ pub fn install_video_support(metadata_json: &str, extension_js: &str) -> Value {
     let changed = changed_meta || changed_ext;
 
     let (was_enabled, enabled, enabled_via) = enable_extension();
-    let active = dbus_active();
+    let status_val = extension_status_value();
+    let active = status_val.is_some() || dbus_active();
+    let running_version = status_val
+        .as_ref()
+        .map(|v| v.get("version").and_then(|x| x.as_u64()).unwrap_or(0))
+        .unwrap_or(0);
+    let version_mismatch = active && running_version < EXT_VERSION;
     let requires_restart = if !enabled {
+        true
+    } else if version_mismatch {
         true
     } else if changed && !first_run && was_enabled && active {
         // Código novo em disco, mas a sessão ainda roda a versão antiga carregada.
@@ -257,27 +313,34 @@ pub fn install_video_support(metadata_json: &str, extension_js: &str) -> Value {
         "enabledVia": enabled_via,
         "active": active,
         "firstRun": first_run,
+        "extensionVersion": EXT_VERSION,
+        "runningVersion": running_version,
+        "versionMismatch": version_mismatch,
     });
     let _ = std::fs::write(
         &manifest_path,
         serde_json::to_string_pretty(&manifest).unwrap_or_default(),
     );
     let message = if !enabled {
-        "Extensão de vídeo instalada, mas não foi possível ativá-la automaticamente. Ative 'Wallpcore Video Background' em Extensões do GNOME."
+        "Extensão de vídeo instalada, mas não foi possível ativá-la automaticamente. Ative 'Wallpcore Video Background' em Extensões do GNOME.".to_string()
+    } else if version_mismatch {
+        format!(
+            "Extensão de vídeo atualizada para a v{EXT_VERSION}. Reinicie a sessão (logout/login) para carregar a nova versão."
+        )
     } else if first_run && requires_restart {
-        "Extensão de vídeo instalada e ativada no primeiro uso. Entre na sessão (logout/login) para o vídeo aparecer no plano de fundo."
+        "Extensão de vídeo instalada e ativada no primeiro uso. Entre na sessão (logout/login) para o vídeo aparecer no plano de fundo.".to_string()
     } else if first_run {
-        "Extensão de vídeo instalada e ativada automaticamente no primeiro uso."
+        "Extensão de vídeo instalada e ativada automaticamente no primeiro uso.".to_string()
     } else if changed && requires_restart {
-        "Extensão atualizada e ativada. Reinicie a sessão (logout/login) para carregar o novo código."
+        "Extensão atualizada e ativada. Reinicie a sessão (logout/login) para carregar o novo código.".to_string()
     } else if changed {
-        "Extensão atualizada e ativada."
+        "Extensão atualizada e ativada.".to_string()
     } else if !was_enabled {
-        "Extensão de vídeo ativada."
+        "Extensão de vídeo ativada.".to_string()
     } else if !active {
-        "Suporte a vídeo instalado e ativado; será carregado ao entrar na sessão."
+        "Suporte a vídeo instalado e ativado; será carregado ao entrar na sessão.".to_string()
     } else {
-        "Suporte a vídeo já instalado e ativo."
+        "Suporte a vídeo já instalado e ativo.".to_string()
     };
     json!({
         "ok": enabled,
@@ -288,6 +351,9 @@ pub fn install_video_support(metadata_json: &str, extension_js: &str) -> Value {
         "enabledVia": enabled_via,
         "active": active,
         "requiresSessionRestart": requires_restart,
+        "versionMismatch": version_mismatch,
+        "extensionVersion": EXT_VERSION,
+        "runningVersion": running_version,
         "extDir": ext.to_string_lossy(),
         "dataDir": data.to_string_lossy(),
         "message": message,
@@ -323,6 +389,36 @@ pub fn write_extension_state(scale: &str, speed: f64, hwdec: &str, monitors: &[i
     let _ = std::fs::write(&path, serde_json::to_string(&state).unwrap_or_default());
 }
 
+/// Informa à extensão GNOME se a janela do Wallpcore deve receber o blur de
+/// fundo (vidro fosco) e com qual raio. O arquivo manager.json é lido/monitorado
+/// pela extensão; quando a v9 já está carregada, o D-Bus aplica na hora.
+pub fn write_manager_visuals(transparent: bool, blur: bool, radius: u32, opacity: f64) {
+    let dir = support_dir();
+    let _ = util::ensure_dir(&dir);
+    let path = dir.join("manager.json");
+    let effective_blur = transparent && blur;
+    let radius = radius.clamp(8, 96);
+    let opacity = opacity.clamp(0.35, 1.0);
+    let payload = json!({
+        "transparent": transparent,
+        "blur": effective_blur,
+        "radius": radius,
+        "opacity": opacity,
+    });
+    let text = serde_json::to_string(&payload).unwrap_or_default();
+    let changed = std::fs::read_to_string(&path).map(|old| old != text).unwrap_or(true);
+    if changed {
+        let _ = std::fs::write(&path, text);
+    }
+    let _ = call_method(
+        "SetManagerBlur",
+        &[
+            if effective_blur { "true" } else { "false" }.to_string(),
+            radius.to_string(),
+        ],
+    );
+}
+
 pub fn apply_image(path: &str, scale: &str) -> Value {
     let _ = call_method("StopVideo", &[]);
     let uri = format!("file://{}", util::percent_encode(path));
@@ -342,6 +438,20 @@ pub fn apply_image(path: &str, scale: &str) -> Value {
 }
 
 pub fn apply_video(path: &str, scale: &str, hwdec: &str, monitors: &[i64]) -> Value {
+    // Proteção contra versões antigas da extensão: nelas o encerramento
+    // inesperado do mpv (arquivo incompatível) podia derrubar o gnome-shell.
+    // Só aplica vídeo quando a extensão atual (EXT_VERSION) já estiver carregada.
+    if let Some(version) = running_extension_version() {
+        if version < EXT_VERSION {
+            return json!({
+                "ok": false,
+                "requiresSessionRestart": true,
+                "message": format!(
+                    "A extensão de vídeo em execução é a v{version}. Reinicie a sessão (logout/login) para carregar a v{EXT_VERSION} atualizada e tente novamente."
+                ),
+            });
+        }
+    }
     let method = call_method(
         "SetVideoWithScale",
         &[gv_str(path), gv_str(scale)],
@@ -649,5 +759,6 @@ pub fn detect_environment() -> Value {
         "capabilities": caps,
         "hwdecOptions": hwdec_options,
         "wallpaper": status(),
+        "gnomeInfo": crate::gnome::detect(),
     })
 }

@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use wpcore_core::{files, media, net, util};
+use wpcore_core::{files, gnome, media, net, util};
 
 use crate::state::AppState;
 use crate::rpc;
@@ -37,6 +37,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/rpc", post(rpc_handler))
         .route("/file", get(file_handler))
         .route("/thumb", get(thumb_handler))
+        .route("/theme-icon", get(theme_icon_handler))
         .route("/peer/info", get(peer_info))
         .route("/peer/list", get(peer_list))
         .route("/peer/download", get(peer_download))
@@ -319,6 +320,60 @@ async fn thumb_handler(
         )
             .into_response(),
         _ => (StatusCode::NOT_FOUND, "miniatura indisponível").into_response(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ícones do tema do GNOME (reaproveita o tema instalado; sem embutir SVGs)
+// ---------------------------------------------------------------------------
+
+async fn theme_icon_handler(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&state, &headers, &query) {
+        return unauthorized();
+    }
+    let Some(name) = query.get("name").cloned() else {
+        return (StatusCode::BAD_REQUEST, "name ausente").into_response();
+    };
+    let size: u32 = query
+        .get("size")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(48)
+        .clamp(8, 512);
+    let result = tokio::task::spawn_blocking(move || -> Option<(Vec<u8>, &'static str)> {
+        let path = gnome::find_icon(&name, size)?;
+        let mime = match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("svg") => "image/svg+xml",
+            Some("png") => "image/png",
+            _ => return None,
+        };
+        let bytes = std::fs::read(&path).ok()?;
+        if bytes.is_empty() {
+            None
+        } else {
+            Some((bytes, mime))
+        }
+    })
+    .await
+    .unwrap_or(None);
+    match result {
+        Some((bytes, mime)) => (
+            [
+                (header::CONTENT_TYPE, mime),
+                (header::CACHE_CONTROL, "private, max-age=3600"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "ícone não encontrado").into_response(),
     }
 }
 
