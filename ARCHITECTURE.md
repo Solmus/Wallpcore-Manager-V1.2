@@ -128,7 +128,7 @@ A UI é servida pelo bridge e também embutida no binário; não há bundler.
 ## Empacotamento e assinatura
 
 - `packaging/build-deb.sh` compila release, monta a árvore Debian em diretório temporário,
-  gera `dist/wallpcore-manager_1.2.0_amd64.deb`, assina com GPG (`.asc`), exporta a chave
+  gera `dist/wallpcore-manager_1.2.1_amd64.deb`, assina com GPG (`.asc`), exporta a chave
   pública para `keys/` e gera `dist/SHA256SUMS` + `.asc`.
 - `postinst`/`postrm` atualizam caches de desktop e ícones.
 - A extensão GNOME é instalada no primeiro uso por usuário (não requer root).

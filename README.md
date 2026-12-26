@@ -162,8 +162,8 @@ O bridge imprime `WPCORE_BRIDGE http://127.0.0.1:<porta>/?token=<hex>`.
 
 ```bash
 packaging/build-deb.sh          # compila release, empacota, assina e gera checksums
-sudo apt install ./dist/wallpcore-manager_1.2.0_amd64.deb
-# ou: sudo dpkg -i dist/wallpcore-manager_1.2.0_amd64.deb && sudo apt -f install
+sudo apt install ./dist/wallpcore-manager_1.2.1_amd64.deb
+# ou: sudo dpkg -i dist/wallpcore-manager_1.2.1_amd64.deb && sudo apt -f install
 ```
 
 O pacote instala:
@@ -187,7 +187,7 @@ Recomendados: `mpv`, `ffmpeg`, `zip`, `unzip`, `p7zip-full`, `util-linux`, `xdg-
 
 ```bash
 gpg --import keys/wallpcore-signing-key.asc
-gpg --verify dist/wallpcore-manager_1.2.0_amd64.deb.asc dist/wallpcore-manager_1.2.0_amd64.deb
+gpg --verify dist/wallpcore-manager_1.2.1_amd64.deb.asc dist/wallpcore-manager_1.2.1_amd64.deb
 (cd dist && sha256sum -c SHA256SUMS && gpg --verify SHA256SUMS.asc SHA256SUMS)
 ```
 

@@ -7,7 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 APP="wallpcore-manager"
-VERSION="1.2.0"
+VERSION="1.2.1"
 ARCH="amd64"
 PKG_NAME="wallpcore-manager"
 MAINTAINER="Flavio Tiago Solai <solai_music@hotmail.com>"
@@ -98,8 +98,8 @@ cat > "${PKG}/usr/share/metainfo/com.wallpcore.manager.metainfo.xml" <<EOF
   <launchable type="desktop-id">${APP}.desktop</launchable>
   <provides><binary>${APP}</binary></provides>
   <releases>
-    <release version="${VERSION}" date="2026-12-22">
-      <description><p>Motor Rust (wpcore-core + Tauri/WebKitGTK) com interface V1.2, extensão GNOME v9 (vídeo e blur da janela), janela translúcida com blur, ícones/pastas do tema do GNOME, detecção automática de dispositivos USB/MTP e tutoriais passo a passo de conexões FTP/SMB/WebDAV.</p></description>
+    <release version="${VERSION}" date="2026-12-26">
+      <description><p>Interface com menus clássicos, tema claro por padrão e contraste automático de texto, fundo personalizado em 100% da interface, barra de endereço/ações responsiva, seletor de escala visível, painel direito recolhido ao iniciar, pastas sem contorno e navegação por setas/TAB ajustada. Inclui extensão GNOME v9 (vídeo e blur da janela), detecção automática de dispositivos MTP/PTP/AFC e tutoriais passo a passo de conexões FTP/SMB/WebDAV.</p></description>
     </release>
   </releases>
   <content_rating type="oars-1.1"/>

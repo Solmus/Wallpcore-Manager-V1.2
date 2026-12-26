@@ -3982,7 +3982,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wpcore-core"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "dirs",
  "if-addrs",
@@ -3994,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "wpcore-manager"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "axum",
  "serde",
