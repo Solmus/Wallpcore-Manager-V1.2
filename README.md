@@ -30,7 +30,14 @@ Gerenciador de arquivos + wallpapers para Linux (GNOME), com motor próprio em *
     FTP/SMB/WebDAV (ou em Criar) → **Como criar → Passo a passo**, com tutorial ilustrado
     (servidor, IP, usuário/senha, firewall, teste e preenchimento no Wallpcore), além do
     botão de ajuda dentro do diálogo de conexão;
-  - **Nuvem** (Google Drive, OneDrive etc. via gvfs/links);
+  - **Nuvem**: contas reais de **Google Drive, OneDrive, Dropbox, Nextcloud/ownCloud e WebDAV**
+    pelo **rclone embutido** no `.deb`. Google Drive/OneDrive/Dropbox usam OAuth pelo navegador
+    (o app abre a página, detecta a autorização e já monta a conta); Nextcloud e WebDAV usam
+    endereço + usuário/senha. As contas montadas aparecem como pastas navegáveis no próprio app
+    (listar, abrir, enviar, renomear, copiar, mover, lixeira…) e podem ser desmontadas ou
+    removidas pelo menu de contexto. Contas do **GNOME Contas online** (gvfs) que expõem
+    arquivos também aparecem na seção; no GNOME 50 as contas Google do gvfs não expõem mais
+    arquivos e o app orienta a conectar pelo rclone;
   - Locais, pastas adicionadas e marcadores.
   - Ícones e rótulos personalizáveis (botão direito em qualquer seção/item).
 - **Painel direito** (retrátil, `Alt+Y`), seções recolhíveis com chevron:
@@ -162,20 +169,24 @@ O bridge imprime `WPCORE_BRIDGE http://127.0.0.1:<porta>/?token=<hex>`.
 
 ```bash
 packaging/build-deb.sh          # compila release, empacota, assina e gera checksums
-sudo apt install ./dist/wallpcore-manager_1.2.1_amd64.deb
-# ou: sudo dpkg -i dist/wallpcore-manager_1.2.1_amd64.deb && sudo apt -f install
+# O rclone embutido é procurado em packaging/rclone, no PATH ou via RCLONE_BIN;
+# o copyright do rclone vem de /usr/share/doc/rclone/copyright (ou RCLONE_COPYRIGHT):
+RCLONE_BIN=/caminho/para/rclone RCLONE_COPYRIGHT=/caminho/copyright packaging/build-deb.sh
+sudo apt install ./dist/wallpcore-manager_1.2.2_amd64.deb
+# ou: sudo dpkg -i dist/wallpcore-manager_1.2.2_amd64.deb && sudo apt -f install
 ```
 
 O pacote instala:
 - `/opt/wallpcore-manager/wallpcore-manager` (+ link `/usr/bin/wallpcore-manager`)
+- `/opt/wallpcore-manager/rclone` (rclone embutido para as contas em nuvem)
 - `/usr/share/applications/wallpcore-manager.desktop`
 - `/usr/share/icons/hicolor/{16..512}x{16..512}/apps/wallpcore-manager.png` e pixmaps
 - `/usr/share/metainfo/com.wallpcore.manager.metainfo.xml`
-- `/usr/share/doc/wallpcore-manager/{copyright,README.md}`
+- `/usr/share/doc/wallpcore-manager/{copyright,copyright-rclone,README.md}`
 - `/usr/share/wallpcore-manager/extension/wpcore-video@wpcore/` (cópia de referência)
 
 Dependências: `libgtk-3-0`, `libwebkit2gtk-4.1-0`, `libjavascriptcoregtk-4.1-0`,
-`libsoup-3.0-0`, `libsecret-1-0`.
+`libsoup-3.0-0`, `libsecret-1-0`, `fuse3`.
 Recomendados: `mpv`, `ffmpeg`, `zip`, `unzip`, `p7zip-full`, `util-linux`, `xdg-utils`,
 `gnome-shell-extension-prefs`. Sugerido: `rar` (para criar `.rar`).
 
@@ -187,7 +198,7 @@ Recomendados: `mpv`, `ffmpeg`, `zip`, `unzip`, `p7zip-full`, `util-linux`, `xdg-
 
 ```bash
 gpg --import keys/wallpcore-signing-key.asc
-gpg --verify dist/wallpcore-manager_1.2.1_amd64.deb.asc dist/wallpcore-manager_1.2.1_amd64.deb
+gpg --verify dist/wallpcore-manager_1.2.2_amd64.deb.asc dist/wallpcore-manager_1.2.2_amd64.deb
 (cd dist && sha256sum -c SHA256SUMS && gpg --verify SHA256SUMS.asc SHA256SUMS)
 ```
 
@@ -217,9 +228,15 @@ gpg --verify dist/wallpcore-manager_1.2.1_amd64.deb.asc dist/wallpcore-manager_1
   contrário, o tutorial do app exibe o IP atual para copiar.
 - O GNOME aplica o **mesmo papel de parede a todos os workspaces**; vídeo é suportado por
   monitor (seleção de monitores no painel Aplicação).
+- **Nuvem**: usa o rclone embutido em `/opt/wallpcore-manager/rclone` (ou no `PATH`). OAuth
+  exige navegador e internet; contas Google do GNOME 50 (gvfs) não expõem arquivos e devem ser
+  conectadas pelo rclone. As contas montadas usam FUSE em
+  `/run/user/<uid>/wpcore-manager/cloud/` enquanto o app está aberto e são desmontadas ao
+  fechar o app; a configuração do rclone fica em `~/.config/rclone/rclone.conf` e os rótulos
+  em `~/.config/wpcore-manager/cloud.json`.
 - **Rede local**: senha trafega em texto claro na LAN (sem TLS); use apenas em rede confiável.
-  FTP/SMB/WebDAV e Nuvem são entradas de UI que abrem via gvfs/aplicativo padrão ou links
-  manuais (sem cliente nativo completo embutido ainda).
+  FTP/SMB/WebDAV de rede continuam abrindo via gvfs/aplicativo padrão; contas Nextcloud/WebDAV
+  com navegação integrada usam a seção Nuvem (rclone).
 - **APK** (cliente/servidor): planejado para versão futura, não incluído.
 - **RAR**: criar `.rar` exige o binário `rar` instalado (licença própria); extrair `.rar`
   funciona com `unrar`/`7z`/`bsdtar`.

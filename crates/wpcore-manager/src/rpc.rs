@@ -9,7 +9,7 @@ use wpcore_core::convert::{self, ConvertPlan, VideoOptions};
 use wpcore_core::net::{self, Peer};
 use wpcore_core::settings::{self, Settings};
 use wpcore_core::util;
-use wpcore_core::{apps, archive, files, gnome, media, monitors, storage, trash, wallpaper};
+use wpcore_core::{apps, archive, cloud, files, gnome, media, monitors, storage, trash, wallpaper};
 
 use crate::state::{AppState, Job};
 
@@ -138,6 +138,21 @@ pub async fn dispatch(state: Arc<AppState>, method: &str, params: Value) -> Resu
         "file.share" => file_share(&params),
         "dialog.pickFile" => dialog_pick_file(&params),
         "system.launch" => system_launch(&params),
+
+        "cloud.accounts" => {
+            let result = tokio::task::spawn_blocking(cloud::accounts_response)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(result)
+        }
+        "cloud.mount" => cloud_mount(&params).await,
+        "cloud.unmount" => cloud_unmount(&params).await,
+        "cloud.remove" => cloud_remove(&params).await,
+        "cloud.addWebdav" => cloud_add_webdav(&params).await,
+        "cloud.oauthStart" => cloud_oauth_start(&params).await,
+        "cloud.oauthStatus" => cloud_oauth_status(&params),
+        "cloud.oauthCancel" => cloud_oauth_cancel(&params),
+        "cloud.oauthOpen" => cloud_oauth_open(&params),
 
         "trash.list" => Ok(json!({"items": trash::list()})),
         "trash.restore" => {
@@ -889,6 +904,69 @@ fn file_share(params: &Value) -> Result<Value, String> {
         }
         other => Err(format!("destino de compartilhamento não suportado: {other}")),
     }
+}
+
+async fn cloud_mount(params: &Value) -> Result<Value, String> {
+    let id = req_s(params, "id")?;
+    let path = tokio::task::spawn_blocking(move || cloud::mount_account(&id))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(json!({"ok": true, "path": path, "message": "Conta montada"}))
+}
+
+async fn cloud_unmount(params: &Value) -> Result<Value, String> {
+    let id = req_s(params, "id")?;
+    let message = tokio::task::spawn_blocking(move || cloud::unmount_account(&id))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(json!({"ok": true, "message": message}))
+}
+
+async fn cloud_remove(params: &Value) -> Result<Value, String> {
+    let id = req_s(params, "id")?;
+    let message = tokio::task::spawn_blocking(move || cloud::remove_account(&id))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(json!({"ok": true, "message": message}))
+}
+
+async fn cloud_add_webdav(params: &Value) -> Result<Value, String> {
+    let label = s(params, "label").unwrap_or_default();
+    let url = req_s(params, "url")?;
+    let user = s(params, "user").unwrap_or_default();
+    let pass = s(params, "pass").unwrap_or_default();
+    let vendor = s(params, "vendor").unwrap_or_default();
+    let account = tokio::task::spawn_blocking(move || cloud::add_webdav(&label, &url, &user, &pass, &vendor))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(json!({"ok": true, "account": account, "message": "Conta adicionada"}))
+}
+
+async fn cloud_oauth_start(params: &Value) -> Result<Value, String> {
+    let provider = req_s(params, "provider")?;
+    let label = s(params, "label").unwrap_or_default();
+    let session = tokio::task::spawn_blocking(move || cloud::oauth_start(&provider, &label))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(json!({"ok": true, "session": session}))
+}
+
+fn cloud_oauth_status(params: &Value) -> Result<Value, String> {
+    let id = req_s(params, "id")?;
+    let session = cloud::oauth_status(&id)?;
+    Ok(json!({"ok": true, "session": session}))
+}
+
+fn cloud_oauth_cancel(params: &Value) -> Result<Value, String> {
+    let id = req_s(params, "id")?;
+    cloud::oauth_cancel(&id)?;
+    Ok(json!({"ok": true}))
+}
+
+fn cloud_oauth_open(params: &Value) -> Result<Value, String> {
+    let id = req_s(params, "id")?;
+    cloud::oauth_open_url(&id)?;
+    Ok(json!({"ok": true, "message": "Link de autorização aberto no navegador"}))
 }
 
 fn system_launch(params: &Value) -> Result<Value, String> {

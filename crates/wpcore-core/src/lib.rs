@@ -6,6 +6,7 @@
 
 pub mod apps;
 pub mod archive;
+pub mod cloud;
 pub mod convert;
 pub mod files;
 pub mod gnome;
@@ -19,7 +20,7 @@ pub mod util;
 pub mod wallpaper;
 
 pub const APP_NAME: &str = "Wallpcore Manager V1.2";
-pub const APP_VERSION: &str = "1.2.1";
+pub const APP_VERSION: &str = "1.2.2";
 pub const APP_ID: &str = "com.wallpcore.manager";
 
 /// Lista de recursos opcionais detectados no sistema. A interface usa isso

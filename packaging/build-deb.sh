@@ -7,7 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 APP="wallpcore-manager"
-VERSION="1.2.1"
+VERSION="1.2.2"
 ARCH="amd64"
 PKG_NAME="wallpcore-manager"
 MAINTAINER="Flavio Tiago Solai <solai_music@hotmail.com>"
@@ -18,6 +18,8 @@ KEYS="${ROOT}/keys"
 BIN="${ROOT}/target/release/${APP}"
 ICON="${ROOT}/crates/wpcore-manager/icons/icon.png"
 OUT="${DIST}/${PKG_NAME}_${VERSION}_${ARCH}.deb"
+RCLONE_BIN="${RCLONE_BIN:-}"
+RCLONE_COPYRIGHT="${RCLONE_COPYRIGHT:-/usr/share/doc/rclone/copyright}"
 
 info() { printf '[build-deb] %s\n' "$*"; }
 fail() { printf '[build-deb] ERRO: %s\n' "$*" >&2; exit 1; }
@@ -28,8 +30,17 @@ if [ "${1:-}" != "--skip-build" ]; then
   info "Compilando release..."
   (cd "${ROOT}" && cargo build --release)
 fi
+if [ -z "${RCLONE_BIN}" ]; then
+  if [ -x "${ROOT}/packaging/rclone" ]; then
+    RCLONE_BIN="${ROOT}/packaging/rclone"
+  elif command -v rclone >/dev/null 2>&1; then
+    RCLONE_BIN="$(command -v rclone)"
+  fi
+fi
 [ -x "${BIN}" ] || fail "binário release não encontrado: ${BIN}"
 [ -f "${ICON}" ] || fail "ícone não encontrado: ${ICON}"
+[ -n "${RCLONE_BIN}" ] && [ -x "${RCLONE_BIN}" ] || fail "rclone não encontrado; defina RCLONE_BIN=/caminho/para/rclone"
+[ -f "${RCLONE_COPYRIGHT}" ] || fail "copyright do rclone não encontrado; defina RCLONE_COPYRIGHT=/caminho/copyright"
 command -v dpkg-deb >/dev/null || fail "dpkg-deb não encontrado"
 command -v gpg >/dev/null || fail "gpg não encontrado"
 
@@ -53,6 +64,7 @@ done
 cp -f "${ICON}" "${PKG}/usr/share/pixmaps/${APP}.png"
 
 install -m 0755 "${BIN}" "${PKG}/opt/wallpcore-manager/${APP}"
+install -m 0755 "${RCLONE_BIN}" "${PKG}/opt/wallpcore-manager/rclone"
 ln -sf "/opt/wallpcore-manager/${APP}" "${PKG}/usr/bin/${APP}"
 
 # Recursos da extensão GNOME (também embutidos no binário, instalados em runtime).
@@ -99,7 +111,7 @@ cat > "${PKG}/usr/share/metainfo/com.wallpcore.manager.metainfo.xml" <<EOF
   <provides><binary>${APP}</binary></provides>
   <releases>
     <release version="${VERSION}" date="2026-12-26">
-      <description><p>Interface com menus clássicos, tema claro por padrão e contraste automático de texto, fundo personalizado em 100% da interface, barra de endereço/ações responsiva, seletor de escala visível, painel direito recolhido ao iniciar, pastas sem contorno e navegação por setas/TAB ajustada. Inclui extensão GNOME v9 (vídeo e blur da janela), detecção automática de dispositivos MTP/PTP/AFC e tutoriais passo a passo de conexões FTP/SMB/WebDAV.</p></description>
+      <description><p>Sincronização real de contas em nuvem com rclone embutido: adicione Google Drive, OneDrive, Dropbox, Nextcloud/ownCloud e WebDAV, navegue e gerencie os arquivos das contas dentro do app, com montagem automática, desmontagem e remoção. Contas do GNOME Contas online (gvfs) que expõem arquivos continuam disponíveis; no GNOME 50 as contas Google do gvfs são explicadas com orientação para conectar pelo rclone. Preserva a interface da v1.2.1 (menus clássicos, tema claro padrão, contraste automático, fundo personalizado, escala, painel direito recolhido, pastas sem contorno e navegação por setas/TAB), a extensão GNOME v9, detecção MTP/PTP/AFC e tutoriais de conexões.</p></description>
     </release>
   </releases>
   <content_rating type="oars-1.1"/>
@@ -132,6 +144,7 @@ License: MIT
  SOFTWARE.
 EOF
 cp -f "${ROOT}/README.md" "${PKG}/usr/share/doc/${PKG_NAME}/README.md" 2>/dev/null || true
+cp -f "${RCLONE_COPYRIGHT}" "${PKG}/usr/share/doc/${PKG_NAME}/copyright-rclone"
 
 INSTALLED_SIZE="$(du -sk "${PKG}" | awk '{print $1}')"
 cat > "${PKG}/DEBIAN/control" <<EOF
@@ -141,7 +154,7 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libsecret-1-0
+Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libsecret-1-0, fuse3
 Recommends: mpv | mplayer, ffmpeg, zip, unzip, p7zip-full, util-linux, gnome-shell-extension-prefs, xdg-utils
 Suggests: rar, gnome-shell
 Maintainer: ${MAINTAINER}
@@ -150,7 +163,8 @@ Description: Wallpcore Manager V1.2 — gerenciador de arquivos e wallpapers
  Gerenciador de arquivos moderno com wallpapers de imagem e vídeo no GNOME
  (extensão wpcore-video@wpcore + mpv), lixeira gerenciável, abas por categoria,
  miniaturas, prévia com tela cheia, conversão de áudio/vídeo (ffmpeg),
- compactação/extração, rede local P2P com pareamento e opções de nuvem.
+ compactação/extração, rede local P2P com pareamento e contas em nuvem reais
+ (Google Drive, OneDrive, Dropbox, Nextcloud/ownCloud e WebDAV via rclone embutido).
 EOF
 
 cat > "${PKG}/DEBIAN/postinst" <<EOF

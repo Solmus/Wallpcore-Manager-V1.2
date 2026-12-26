@@ -116,6 +116,7 @@
     dropdown: null, modal: null, ctx: null,
     timers: {},
     storage: [], storageSig: null, places: [], home: '/home',
+    cloudAccounts: [], cloudInfo: null, cloudBusy: {}, cloudOauth: null,
     showHidden: false,
     leftItemsOpen: true,
     menuHidden: false,
@@ -1277,6 +1278,10 @@
     jobs.push(rpc('trash.list').then((r) => { U.trash = r.items || []; }).catch(() => {}));
     jobs.push(rpc('network.status').then((r) => { U.netStatus = r; }).catch(() => {}));
     jobs.push(rpc('network.peers').then((r) => { U.peers = r.peers || []; }).catch(() => {}));
+    jobs.push(rpc('cloud.accounts').then((r) => { U.cloudAccounts = r.accounts || []; U.cloudInfo = r; }).catch((e) => {
+      U.cloudAccounts = [];
+      U.cloudInfo = { rcloneAvailable: false, rcloneMessage: (e && e.message) || 'Não foi possível consultar as contas na nuvem.' };
+    }));
     await Promise.all(jobs);
     renderLeft();
     renderStatus();
@@ -1383,17 +1388,30 @@
     host.appendChild(sideSection('network', 'left.network', 'network', 'Rede local', U.peers.length, () => peersHtml.join('')));
 
     // 5. Nuvem
-    host.appendChild(sideSection('cloud', 'left.cloud', 'cloud', 'Nuvem', 0, () => {
-      const provs = [
-        ['gdrive', 'Google Drive', 'gdrive'],
-        ['onedrive', 'OneDrive', 'onedrive'],
-        ['dropbox', 'Dropbox', 'dropbox'],
-        ['nextcloud', 'Nextcloud / ownCloud', 'cloud'],
-        ['icloud', 'iCloud Drive', 'cloud'],
-      ];
-      const out = provs.map(([id, label, icon]) =>
-        '<div class="side-item" data-side="cloud" data-cloud="' + id + '" title="' + label + ' — integração via gvfs/conta online do sistema">' +
-        ovIconHtml('cloud.' + id, icon) + '<span class="side-text"><span class="side-label">' + esc(ovLabel('cloud.' + id, label)) + '</span></span></div>');
+    host.appendChild(sideSection('cloud', 'left.cloud', 'cloud', 'Nuvem', U.cloudAccounts.length, () => {
+      const out = [];
+      const info = U.cloudInfo || {};
+      if (U.cloudAccounts.length) {
+        for (const acc of U.cloudAccounts) {
+          const active = U.view === 'files' && acc.mounted && acc.mountPath && U.dir === acc.mountPath ? ' active' : '';
+          const busy = !!(U.cloudBusy && U.cloudBusy[acc.id]);
+          const label = acc.label || acc.providerLabel || 'Conta';
+          const detail = busy ? 'montando…' : cloudDetailText(acc);
+          const tag = acc.mounted ? ' <span class="tag ok">montada</span>' : (!acc.supported ? ' <span class="tag">indisponível</span>' : '');
+          const title = [acc.providerLabel || acc.provider, acc.email, acc.mounted ? 'Montada em ' + acc.mountPath : 'Desmontada', acc.note].filter(Boolean).join(' · ');
+          out.push('<div class="side-item' + active + (busy ? ' cloud-busy' : '') + '" data-side="cloud-account" data-cloud-id="' + esc(acc.id) + '" data-provider="' + esc(acc.provider || 'cloud') + '" data-mounted="' + (acc.mounted ? '1' : '0') + '" data-path="' + esc(acc.mounted ? (acc.mountPath || '') : '') + '" title="' + esc(title) + '">' +
+            ic(cloudProviderIcon(acc.provider)) +
+            '<span class="side-text"><span class="side-label">' + esc(label) + tag + '</span><span class="side-detail">' + esc(detail) + '</span></span>' +
+            '<button class="mini-btn side-more" data-more="cloud-account" title="Opções">' + ic('more') + '</button></div>');
+        }
+      } else {
+        out.push('<div class="side-empty">' + (info.rcloneAvailable === false ? 'Nenhuma conta disponível. O componente rclone não está acessível.' : 'Nenhuma conta na nuvem conectada ainda.') + '</div>');
+      }
+      if (info.rcloneAvailable === false && info.rcloneMessage && U.cloudAccounts.length === 0) {
+        out.push('<div class="side-empty">' + esc(info.rcloneMessage) + '</div>');
+      }
+      out.push('<div class="side-item" data-side="cloudadd" title="Conectar Google Drive, OneDrive, Dropbox, Nextcloud ou WebDAV">' +
+        ic('plus') + '<span class="side-text"><span class="side-label">Adicionar conta na nuvem…</span><span class="side-detail">Google Drive, OneDrive, Dropbox, Nextcloud/WebDAV</span></span></div>');
       for (const c of (st.leftItems || []).filter((it) => it.kind === 'cloud' && it.visible !== false)) {
         const key = 'side.' + c.id;
         out.push('<div class="side-item" data-side="custom" data-side-id="' + esc(c.id) + '" data-protocol="cloud" data-target="' + esc(c.target) + '" data-label="' + esc(c.label) + '" title="' + esc(c.target) + '">' +
@@ -1533,8 +1551,14 @@
       openProtocolDialog(proto);
     } else if (kind === 'netcreate') {
       openCreateConnectionDialog();
-    } else if (kind === 'cloud') {
-      cloudInfoDialog(item.dataset.cloud, item.dataset.cloud);
+    } else if (kind === 'cloudadd') {
+      openCloudAddDialog();
+    } else if (kind === 'cloud-account') {
+      const acc = cloudAccountById(item.dataset.cloudId);
+      if (!acc) { refreshCloudAccounts().then(() => toast('Lista de contas atualizada', 'info')); return; }
+      if (!acc.canMount) { cloudUnsupportedDialog(acc); return; }
+      if (acc.mounted && acc.mountPath) { navigateTo(acc.mountPath); return; }
+      mountCloudAccount(acc);
     } else if (kind === 'custom') {
       openCustomTarget(item.dataset.sideId);
     }
@@ -1546,11 +1570,11 @@
     const path = item.dataset.path || '';
     const name = item.dataset.name || baseName(path);
     const placeObj = kind === 'place' ? U.places.find((p) => p.id === item.dataset.placeId) : null;
-    const cloudLabelMap = { gdrive: 'Google Drive', onedrive: 'OneDrive', dropbox: 'Dropbox', nextcloud: 'Nextcloud / ownCloud', icloud: 'iCloud Drive' };
+    const cloudLabelMap = { cloud: 'Nuvem', gdrive: 'Google Drive', onedrive: 'OneDrive', dropbox: 'Dropbox', nextcloud: 'Nextcloud', webdav: 'WebDAV' };
     const sideKey = {
       storage: ['left.storages', 'disk', 'Armazenamentos'], place: ['place.' + (item.dataset.placeId || ''), (placeObj && placeObj.icon) || 'folder', (placeObj && placeObj.label) || name], trash: ['left.trash.item', 'trash', 'Itens excluídos'],
       device: ['net.device', 'server', 'Dispositivo'], protocol: ['net.' + item.dataset.protocol, item.dataset.protocol, (item.dataset.protocol || '').toUpperCase()],
-      netcreate: ['net.create', 'plus', 'Criar…'], cloud: ['cloud.' + item.dataset.cloud, 'cloud', cloudLabelMap[item.dataset.cloud] || item.dataset.cloud], folder: ['folder.' + path, 'folder', name],
+      netcreate: ['net.create', 'plus', 'Criar…'], cloud: ['cloud.' + (item.dataset.cloud || 'cloud'), 'cloud', cloudLabelMap[item.dataset.cloud] || item.dataset.cloud || 'Nuvem'], folder: ['folder.' + path, 'folder', name],
       custom: ['side.' + item.dataset.sideId, 'folder', item.dataset.label || ''],
     }[kind] || ['left.item', 'folder', name];
 
@@ -1622,14 +1646,44 @@
         { separator: true },
         { label: 'Remover conexão', icon: 'trash', danger: true, action: () => removeSideItem(item.dataset.sideId) },
       ];
-    } else if (kind === 'cloud') {
-      const id = item.dataset.cloud;
+    } else if (kind === 'cloud-account') {
+      const acc = cloudAccountById(item.dataset.cloudId);
+      if (!acc) {
+        items = [{ label: 'Atualizar contas da nuvem', icon: 'refresh', action: () => refreshCloudAccounts().then(() => toast('Contas atualizadas', 'ok')) }];
+      } else if (!acc.canMount) {
+        items = [
+          ...(CLOUD_PROVIDERS[acc.provider] ? [{ label: acc.provider === 'gdrive' ? 'Conectar pelo Google Drive (rclone)…' : 'Adicionar conta na nuvem…', icon: 'plus', action: () => openCloudAddDialog(acc.provider) }] : []),
+          { label: 'Abrir Contas online do GNOME', icon: 'cloud', action: openOnlineAccounts },
+          { label: 'Ver detalhes', icon: 'info', action: () => cloudUnsupportedDialog(acc) },
+          { label: 'Atualizar lista', icon: 'refresh', action: () => refreshCloudAccounts().then(() => toast('Contas atualizadas', 'ok')) },
+        ];
+      } else if (acc.mounted) {
+        items = [
+          { label: 'Abrir pasta da conta', icon: 'folder-open', action: () => navigateTo(acc.mountPath) },
+          { label: 'Desmontar conta', icon: 'close', action: () => unmountCloudAccount(acc) },
+          { label: 'Abrir no gerenciador de arquivos do sistema', icon: 'open', action: () => rpc('file.open', { path: acc.mountPath }).catch((e) => toast(e.message || String(e), 'error')) },
+          { label: 'Copiar caminho', icon: 'copy', action: () => copyText(acc.mountPath) },
+        ];
+      } else {
+        items = [
+          { label: 'Montar e abrir', icon: 'cloud', action: () => mountCloudAccount(acc) },
+        ];
+      }
+      if (acc && acc.canMount) items.push({ label: 'Atualizar lista', icon: 'refresh', action: () => refreshCloudAccounts().then(() => toast('Contas atualizadas', 'ok')) });
+      if (acc && acc.backend === 'goa') items.push({ label: 'Abrir Contas online do GNOME', icon: 'cloud', action: openOnlineAccounts });
+      items.push({ separator: true });
+      if (acc && acc.canRemove) {
+        items.push({ label: 'Remover conta da nuvem…', icon: 'trash', danger: true, action: () => removeCloudAccountDialog(acc) });
+      } else if (acc) {
+        items.push({ label: 'Gerenciar em Contas online…', icon: 'sliders', action: openOnlineAccounts });
+      }
+    } else if (kind === 'cloudadd') {
       items = [
-        { label: 'Abrir conta ' + id, icon: 'open', action: () => cloudInfoDialog(id, id) },
-        { label: 'Renomear ícone/rótulo…', icon: 'edit', action: () => openCustomizeDialog({ key: sideKey[0], label: sideKey[2], icon: sideKey[1], kind: 'item' }) },
-        { label: 'Adicionar conta personalizada…', icon: 'plus', action: () => openCreateConnectionDialog('cloud') },
+        { label: 'Adicionar conta na nuvem…', icon: 'plus', action: () => openCloudAddDialog() },
+        { label: 'Abrir Contas online do GNOME', icon: 'cloud', action: openOnlineAccounts },
+        { label: 'Atualizar contas da nuvem', icon: 'refresh', action: () => refreshCloudAccounts().then(() => toast('Contas atualizadas', 'ok')) },
       ];
-    } else {
+    } else if (kind === 'custom') {
       items = [
         { label: kind === 'device' ? 'Abrir rede local' : kind === 'netcreate' ? 'Criar conexão…' : 'Abrir', icon: 'open', action: () => handleSideActivate(item, {}) },
         { label: 'Renomear ícone/rótulo…', icon: 'edit', action: () => openCustomizeDialog({ key: sideKey[0], label: sideKey[2], icon: sideKey[1], kind: 'item' }) },
@@ -4345,21 +4399,377 @@
       } catch (e) { toast(e.message, 'error'); }
     };
   }
-  function cloudInfoDialog(id, label) {
-    const names = { gdrive: 'Google Drive', onedrive: 'OneDrive', dropbox: 'Dropbox', nextcloud: 'Nextcloud / ownCloud', icloud: 'iCloud Drive' };
-    const title = names[id] || id;
+  // ------------------------------------------------------------------ NUVEM (rclone + Contas online do GNOME)
+  const CLOUD_PROVIDERS = {
+    gdrive: { id: 'gdrive', label: 'Google Drive', icon: 'gdrive', oauth: true },
+    onedrive: { id: 'onedrive', label: 'OneDrive', icon: 'onedrive', oauth: true },
+    dropbox: { id: 'dropbox', label: 'Dropbox', icon: 'dropbox', oauth: true },
+    nextcloud: { id: 'nextcloud', label: 'Nextcloud / ownCloud', icon: 'cloud', oauth: false },
+    webdav: { id: 'webdav', label: 'WebDAV', icon: 'webdav', oauth: false },
+  };
+  function cloudProviderIcon(provider) {
+    if (provider === 'gdrive') return 'gdrive';
+    if (provider === 'onedrive') return 'onedrive';
+    if (provider === 'dropbox') return 'dropbox';
+    if (provider === 'webdav') return 'webdav';
+    return 'cloud';
+  }
+  function cloudDetailText(acc) {
+    if (!acc) return '';
+    const parts = [];
+    if (acc.email) parts.push(acc.email);
+    if (acc.backend === 'goa-unsupported' || !acc.canMount) parts.push('requer configuração');
+    else if (acc.mounted) parts.push('montada');
+    else parts.push(acc.backend === 'goa' ? 'conta do GNOME · clique para montar' : 'clique para montar');
+    return parts.join(' · ');
+  }
+  function cloudAccountById(id) {
+    return (U.cloudAccounts || []).find((a) => a.id === id) || null;
+  }
+  async function refreshCloudAccounts() {
+    try {
+      const r = await rpc('cloud.accounts');
+      U.cloudAccounts = r.accounts || [];
+      U.cloudInfo = r;
+    } catch (e) {
+      U.cloudAccounts = [];
+      U.cloudInfo = { rcloneAvailable: false, rcloneMessage: (e && e.message) || 'Não foi possível consultar as contas na nuvem.' };
+    }
+    renderLeft();
+    return U.cloudAccounts;
+  }
+  function openOnlineAccounts() {
+    rpc('system.launch', { program: 'gnome-control-center', args: ['online-accounts'] })
+      .then((r) => { if (r && r.ok === false) toast(r.message || 'Não foi possível abrir as Contas online', 'error'); })
+      .catch((e) => toast(e.message || String(e), 'error'));
+  }
+  async function mountCloudAccount(acc, opts) {
+    if (!acc) return null;
+    opts = opts || {};
+    U.cloudBusy = U.cloudBusy || {};
+    if (U.cloudBusy[acc.id]) return null;
+    const label = acc.label || acc.providerLabel || 'Conta';
+    U.cloudBusy[acc.id] = true;
+    renderLeft();
+    setStatusFlash('Montando ' + label + '…');
+    let ok = false;
+    try {
+      const r = await rpc('cloud.mount', { id: acc.id });
+      const path = r.path || '';
+      await refreshCloudAccounts();
+      if (path) {
+        ok = true;
+        if (!opts.silent) toast(label + ' montada', 'ok');
+        await navigateTo(path);
+      } else if (!opts.silent) {
+        toast('Conta montada, mas a pasta não apareceu', 'error');
+      }
+    } catch (e) {
+      if (!opts.silent) toast(e.message || String(e), 'error');
+    } finally {
+      delete U.cloudBusy[acc.id];
+      setStatusFlash('');
+      renderLeft();
+    }
+    return ok;
+  }
+  async function unmountCloudAccount(acc) {
+    if (!acc) return;
+    U.cloudBusy = U.cloudBusy || {};
+    if (U.cloudBusy[acc.id]) return;
+    const label = acc.label || acc.providerLabel || 'Conta';
+    const oldPath = acc.mountPath || '';
+    U.cloudBusy[acc.id] = true;
+    renderLeft();
+    try {
+      const r = await rpc('cloud.unmount', { id: acc.id });
+      await refreshCloudAccounts();
+      toast(r.message || (label + ' desmontada'), 'ok');
+      if (oldPath && U.view === 'files' && U.dir && (U.dir === oldPath || U.dir.indexOf(oldPath + '/') === 0)) {
+        await navigateHome();
+      }
+    } catch (e) {
+      toast(e.message || String(e), 'error');
+    } finally {
+      delete U.cloudBusy[acc.id];
+      renderLeft();
+    }
+  }
+  function removeCloudAccountDialog(acc) {
+    if (!acc) return;
+    confirmDialog('Remover conta da nuvem',
+      'Remover <strong>' + esc(acc.label || acc.providerLabel || 'conta') + '</strong> do Wallpcore Manager? A conta será desconectada do rclone' +
+      ' (a configuração dela em ~/.config/rclone/rclone.conf será removida). Se estiver montada, será desmontada antes. Os arquivos no provedor não são apagados.',
+      'Remover', async () => {
+        const r = await rpc('cloud.remove', { id: acc.id });
+        await refreshCloudAccounts();
+        toast(r.message || 'Conta removida', 'ok');
+        if (acc.mountPath && U.view === 'files' && U.dir && (U.dir === acc.mountPath || U.dir.indexOf(acc.mountPath + '/') === 0)) {
+          await navigateHome();
+        }
+      }, true);
+  }
+  function cloudUnsupportedDialog(acc) {
+    if (!acc) return;
+    const label = acc.label || acc.providerLabel || 'Conta online';
+    const provider = CLOUD_PROVIDERS[acc.provider];
+    const note = acc.note || 'Esta conta não expõe arquivos pelo gvfs.';
+    const connectLabel = acc.provider === 'gdrive' ? 'Conectar pelo Google Drive (rclone)…' : 'Adicionar conta na nuvem…';
     openModal({
-      title: 'Nuvem · ' + title, icon: ovIcon('cloud.' + id, 'cloud'), size: 'narrow',
-      bodyHtml: '<p style="font-size:.92rem;line-height:1.5">O ' + esc(title) + ' é acessado pela conta online do GNOME (gvfs). Entre com a conta em <strong>Configurações do sistema → Contas online</strong>; depois o conteúdo aparece montado em <code>gvfs</code> e pode ser aberto pelo gerenciador de arquivos ou fixado como pasta.</p>' +
-        '<div class="chips-row"><button type="button" class="btn small accent-btn" id="clAccounts">' + ic('cloud') + '<span>Abrir Contas online</span></button>' +
-        '<button type="button" class="btn small" id="clGvfs">' + ic('folder-open') + '<span>Abrir pasta gvfs</span></button>' +
-        '<button type="button" class="btn small ghost-btn" id="clAdd">' + ic('plus') + '<span>Fixar pasta da conta…</span></button></div>' +
-        '<div class="hint">Integrações nativas de sincronização (API do provedor) não estão incluídas nesta versão; o acesso é feito pela conta online/gvfs do sistema.</div>',
-      footHtml: '<button type="button" class="btn accent-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>',
+      title: 'Nuvem · ' + label, icon: cloudProviderIcon(acc.provider), size: 'narrow',
+      bodyHtml: '<p style="font-size:.92rem;line-height:1.5">' + esc(note) + '</p>' +
+        (acc.email ? '<div class="hint">Conta: ' + esc(acc.email) + '</div>' : '') +
+        (acc.provider === 'gdrive' ? '<div class="hint">Ao conectar pelo Google Drive no Wallpcore Manager, o app abre a página de autorização do Google no navegador e monta seus arquivos diretamente na seção Nuvem.</div>' : ''),
+      footHtml: (provider ? '<button type="button" class="btn accent-btn" id="cuConnect">' + ic('plus') + '<span>' + esc(connectLabel) + '</span></button>' : '') +
+        '<button type="button" class="btn" id="cuAccounts">' + ic('cloud') + '<span>Contas online</span></button>' +
+        '<button type="button" class="btn ghost-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>',
     });
-    $('#clAccounts').onclick = () => rpc('system.launch', { program: 'gnome-control-center', args: ['online-accounts'] }).then((r) => { if (r && r.ok === false) toast(r.message || 'Não foi possível abrir', 'error'); }).catch((e) => toast(e.message, 'error'));
-    $('#clGvfs').onclick = () => { const dir = (U.app && U.app.runtimeDir ? U.app.runtimeDir : '/run/user/' + (U.home ? '' : '')) + '/gvfs'; rpc('file.open', { path: dir }).catch((e) => toast('Pasta gvfs indisponível: ' + e.message, 'error')); };
-    $('#clAdd').onclick = () => { closeModal(); openCreateConnectionDialog('cloud'); };
+    const addBtn = $('#cuConnect');
+    if (addBtn) addBtn.onclick = () => { closeModal(); openCloudAddDialog(provider ? acc.provider : undefined); };
+    const accBtn = $('#cuAccounts');
+    if (accBtn) accBtn.onclick = openOnlineAccounts;
+  }
+  function openCloudAddDialog(preset) {
+    const info = U.cloudInfo || {};
+    const avail = info.rcloneAvailable !== false;
+    if (preset && CLOUD_PROVIDERS[preset] && avail) {
+      const p = CLOUD_PROVIDERS[preset];
+      if (p.oauth) openCloudOAuthDialog(p.id); else openCloudWebdavDialog(p.id);
+      return;
+    }
+    const buttons = Object.values(CLOUD_PROVIDERS).map((p) =>
+      '<button type="button" class="btn cloud-provider-btn" data-cloud-pick="' + p.id + '"' + (avail ? '' : ' disabled') + '>' +
+      ic(p.icon) + '<span>' + esc(p.label) + '</span></button>').join('');
+    openModal({
+      title: 'Adicionar conta na nuvem', icon: 'cloud', size: 'narrow',
+      bodyHtml: '<p style="font-size:.9rem;line-height:1.45">Escolha o serviço para conectar. Google Drive, OneDrive e Dropbox abrem a autorização no navegador; Nextcloud e WebDAV usam o endereço e a senha do servidor.</p>' +
+        '<div class="cloud-provider-grid">' + buttons + '</div>' +
+        (avail ? '' : '<div class="cloud-warn">' + ic('info') + '<span>' + esc(info.rcloneMessage || 'O componente rclone não está disponível neste sistema.') + '</span></div>') +
+        '<div class="hint">Contas configuradas em <strong>Contas online do GNOME</strong> também aparecem na seção Nuvem. ' +
+        '<button type="button" class="btn small ghost-btn" id="caOnline">' + ic('cloud') + '<span>Gerenciar Contas online</span></button></div>',
+      footHtml: '<button type="button" class="btn ghost-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>',
+    });
+    $$('[data-cloud-pick]', $('#modalBody')).forEach((b) => {
+      b.onclick = () => {
+        const p = CLOUD_PROVIDERS[b.dataset.cloudPick];
+        if (!p) return;
+        if (p.oauth) openCloudOAuthDialog(p.id); else openCloudWebdavDialog(p.id);
+      };
+    });
+    const co = $('#caOnline');
+    if (co) co.onclick = openOnlineAccounts;
+  }
+  function openCloudOAuthDialog(providerId) {
+    const p = CLOUD_PROVIDERS[providerId];
+    if (!p || !p.oauth) return;
+    let session = null;
+    let oauth = null;
+    let done = false;
+    let closed = false;
+    let pollTimer = null;
+    const stopPolling = () => { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } };
+    const sharedOnClose = () => {
+      closed = true;
+      stopPolling();
+      if (oauth && !done) {
+        const id = oauth.id;
+        rpc('cloud.oauthCancel', { id }).catch(() => {});
+      }
+      oauth = null;
+      U.cloudOauth = null;
+    };
+    const renderError = (message) => {
+      done = true;
+      stopPolling();
+      oauth = null;
+      U.cloudOauth = null;
+      openModal({
+        title: 'Conectar ' + p.label, icon: p.icon, size: 'narrow',
+        bodyHtml: '<div class="cloud-warn">' + ic('info') + '<span>' + esc(message || 'Não foi possível concluir a conexão.') + '</span></div>' +
+          '<div class="hint">Você pode tentar novamente. Se o problema persistir, verifique sua conexão com a internet e se o navegador conseguiu abrir a página de autorização.</div>',
+        footHtml: '<button type="button" class="btn ghost-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>' +
+          '<button type="button" class="btn accent-btn" id="coRetry">' + ic('refresh') + '<span>Tentar novamente</span></button>',
+        onClose: () => { stopPolling(); U.cloudOauth = null; },
+      });
+      const retry = $('#coRetry');
+      if (retry) retry.onclick = () => { closeModal(); openCloudOAuthDialog(p.id); };
+    };
+    const renderWaiting = () => {
+      const s = session || {};
+      const linkHtml = s.authUrl
+        ? '<div class="cloud-auth-box"><div class="hint">Link de autorização:</div><div class="cloud-auth-url">' + esc(s.authUrl) + '</div>' +
+          '<div class="chips-row"><button type="button" class="btn accent-btn" id="coOpen">' + ic('open') + '<span>Abrir no navegador</span></button>' +
+          '<button type="button" class="btn" id="coCopy">' + ic('copy') + '<span>Copiar link</span></button></div></div>'
+        : '<div class="cloud-waiting">' + ic('refresh') + '<span>Preparando o link de autorização…</span></div>';
+      const browserNote = s.browserOpened
+        ? '<div class="hint">' + ic('check') + ' O navegador foi aberto automaticamente. Se a página não aparecer, use o link acima.</div>'
+        : '';
+      openModal({
+        title: 'Conectar ' + p.label, icon: p.icon, size: 'narrow',
+        bodyHtml: '<div class="cloud-waiting">' + ic('sync') + '<span>' + esc(s.message || 'Aguardando autorização no navegador…') + '</span></div>' +
+          linkHtml + browserNote +
+          '<div class="hint">Conclua o login na página do ' + esc(p.label) + '. Não feche esta janela: a conta será adicionada e aberta automaticamente assim que a autorização terminar.</div>',
+        footHtml: '<button type="button" class="btn ghost-btn" id="coCancel">Cancelar conexão</button>',
+        onClose: sharedOnClose,
+      });
+      const cancelB = $('#coCancel');
+      if (cancelB) cancelB.onclick = closeModal;
+      const openB = $('#coOpen');
+      if (openB) openB.onclick = () => {
+        if (!session || !session.id) return;
+        rpc('cloud.oauthOpen', { id: session.id }).then(() => toast('Link aberto no navegador', 'info')).catch((e) => toast(e.message || String(e), 'error'));
+      };
+      const copyB = $('#coCopy');
+      if (copyB) copyB.onclick = () => copyText((session && session.authUrl) || '');
+    };
+    const poll = async () => {
+      if (!oauth || done || closed) return;
+      const id = oauth.id;
+      try {
+        const r = await rpc('cloud.oauthStatus', { id });
+        if (!oauth || done || closed || oauth.id !== id) return;
+        session = r.session || {};
+        if (session.status === 'success') {
+          done = true;
+          stopPolling();
+          const accountId = session.accountId || ('rclone:' + session.remote);
+          const label = session.label || p.label;
+          oauth = null;
+          U.cloudOauth = null;
+          closeModal();
+          toast('Conta conectada: ' + label, 'ok');
+          const accounts = await refreshCloudAccounts();
+          const acc = accounts.find((a) => a.id === accountId);
+          if (acc) await mountCloudAccount(acc);
+          else toast('Conta adicionada, mas não foi encontrada na lista; use Atualizar', 'info');
+          return;
+        }
+        if (session.status === 'error') {
+          done = true;
+          stopPolling();
+          oauth = null;
+          U.cloudOauth = null;
+          renderError(session.message || 'A autorização falhou');
+          return;
+        }
+        if (session.status === 'cancelled') {
+          done = true;
+          stopPolling();
+          oauth = null;
+          U.cloudOauth = null;
+          closeModal();
+          toast('Conexão cancelada', 'info');
+          return;
+        }
+        if (session.authUrl && oauth.shownUrl !== session.authUrl) {
+          oauth.shownUrl = session.authUrl;
+          renderWaiting();
+        }
+        pollTimer = setTimeout(poll, 700);
+      } catch (e) {
+        if (!oauth || done || closed) return;
+        done = true;
+        stopPolling();
+        oauth = null;
+        U.cloudOauth = null;
+        renderError(e.message || String(e));
+      }
+    };
+    const renderForm = () => {
+      openModal({
+        title: 'Conectar ' + p.label, icon: p.icon, size: 'narrow',
+        bodyHtml: '<p style="font-size:.9rem;line-height:1.45">O Wallpcore Manager abrirá a página de autorização do <strong>' + esc(p.label) + '</strong> no seu navegador padrão. Conclua o login lá; o app detecta a autorização e monta seus arquivos automaticamente.</p>' +
+          '<label class="field"><span>Nome da conta (opcional)</span><input id="coLabel" class="input" maxlength="80" placeholder="' + esc(p.label) + '"></label>' +
+          '<div class="hint">A autorização usa o rclone local e fica salva em ~/.config/rclone/rclone.conf. O Wallpcore Manager não vê nem guarda sua senha.</div>',
+        footHtml: '<button type="button" class="btn ghost-btn" id="coCancel">Cancelar</button>' +
+          '<button type="button" class="btn accent-btn" id="coStart">' + ic('link') + '<span>Conectar</span></button>',
+        onClose: sharedOnClose,
+      });
+      const cancelB = $('#coCancel');
+      if (cancelB) cancelB.onclick = closeModal;
+      const startBtn = $('#coStart');
+      if (startBtn) startBtn.onclick = async () => {
+        const label = ($('#coLabel') && $('#coLabel').value.trim()) || '';
+        startBtn.disabled = true;
+        session = { message: 'Iniciando autorização…', authUrl: '', browserOpened: false };
+        renderWaiting();
+        try {
+          const r = await rpc('cloud.oauthStart', { provider: p.id, label });
+          session = r.session || session;
+          if (closed) {
+            if (session && session.id) rpc('cloud.oauthCancel', { id: session.id }).catch(() => {});
+            return;
+          }
+          oauth = { id: session.id, provider: p.id, shownUrl: '' };
+          U.cloudOauth = oauth;
+          renderWaiting();
+          pollTimer = setTimeout(poll, 500);
+        } catch (e) {
+          if (closed) return;
+          renderError(e.message || String(e));
+        }
+      };
+    };
+    renderForm();
+  }
+  function openCloudWebdavDialog(providerId) {
+    const p = CLOUD_PROVIDERS[providerId];
+    if (!p || p.oauth) return;
+    const isNc = p.id === 'nextcloud';
+    let submitting = false;
+    openModal({
+      title: isNc ? 'Conectar Nextcloud / ownCloud' : 'Conectar WebDAV', icon: p.icon, size: 'narrow',
+      bodyHtml: '<div class="form-grid">' +
+        '<label class="field full"><span>Nome da conta (opcional)</span><input id="cwLabel" class="input" maxlength="80" placeholder="' + (isNc ? 'Meu Nextcloud' : 'Meu WebDAV') + '"></label>' +
+        '<label class="field full"><span>' + (isNc ? 'URL do servidor Nextcloud/ownCloud' : 'URL do WebDAV') + '</span><input id="cwUrl" class="input" placeholder="' + (isNc ? 'https://nuvem.exemplo.com' : 'https://exemplo.com/remote.php/webdav/') + '"></label>' +
+        '<label class="field"><span>Usuário' + (isNc ? '' : ' (opcional)') + '</span><input id="cwUser" class="input" autocomplete="username" placeholder="' + (isNc ? 'seu-usuario' : 'usuario') + '"></label>' +
+        '<label class="field"><span>Senha' + (isNc ? '' : ' (opcional)') + '</span><input id="cwPass" class="input" type="password" autocomplete="current-password"></label>' +
+        '</div>' +
+        '<div class="hint">' + (isNc
+          ? 'Digite só o endereço base (ex.: https://nuvem.exemplo.com). O app completa o caminho WebDAV do Nextcloud (/remote.php/dav/files/usuário/) automaticamente. Se a verificação em duas etapas estiver ativa, use uma senha de aplicativo.'
+          : 'Informe a URL completa do WebDAV (ex.: https://exemplo.com/remote.php/webdav/). Usuário e senha são opcionais em servidores públicos.') + '</div>' +
+        '<div class="cloud-warn" id="cwError" hidden>' + ic('info') + '<span></span></div>',
+      footHtml: '<button type="button" class="btn ghost-btn" id="cwCancel">Cancelar</button>' +
+        '<button type="button" class="btn accent-btn" id="cwOk">' + ic('check') + '<span>Adicionar e abrir</span></button>',
+    });
+    const cancelB = $('#cwCancel');
+    if (cancelB) cancelB.onclick = closeModal;
+    const okBtn = $('#cwOk');
+    if (okBtn) okBtn.onclick = async () => {
+      if (submitting) return;
+      const label = ($('#cwLabel') && $('#cwLabel').value.trim()) || '';
+      const url = ($('#cwUrl') && $('#cwUrl').value.trim()) || '';
+      const user = ($('#cwUser') && $('#cwUser').value.trim()) || '';
+      const pass = ($('#cwPass') && $('#cwPass').value) || '';
+      const errBox = $('#cwError');
+      const errMsg = errBox ? errBox.querySelector('span') : null;
+      const showErr = (msg) => {
+        if (errBox && errMsg) { errMsg.textContent = msg; errBox.hidden = false; }
+      };
+      if (!url) { showErr('Informe a URL do servidor.'); return; }
+      let parsed = null;
+      try { parsed = new URL(url); } catch (_) { parsed = null; }
+      if (!parsed || !/^https?:$/.test(parsed.protocol)) { showErr('URL inválida. Use um endereço http:// ou https://.'); return; }
+      if (isNc && !user) { showErr('Informe o usuário do Nextcloud/ownCloud.'); return; }
+      submitting = true;
+      okBtn.disabled = true;
+      if (errBox) errBox.hidden = true;
+      const origHtml = okBtn.innerHTML;
+      okBtn.innerHTML = ic('sync') + '<span>Conectando…</span>';
+      try {
+        const r = await rpc('cloud.addWebdav', { label, url, user, pass, vendor: isNc ? 'nextcloud' : 'other' });
+        await refreshCloudAccounts();
+        if ($('#modalBackdrop') && !$('#modalBackdrop').hidden) closeModal();
+        toast('Conta adicionada: ' + ((r.account && r.account.label) || label || p.label), 'ok');
+        const acc = r.account ? ((U.cloudAccounts || []).find((a) => a.id === r.account.id) || r.account) : null;
+        if (acc) await mountCloudAccount(acc);
+      } catch (e) {
+        submitting = false;
+        okBtn.disabled = false;
+        okBtn.innerHTML = origHtml;
+        showErr(e.message || String(e));
+      }
+    };
   }
   async function openCustomTarget(sideId) {
     const item = (U.settings.leftItems || []).find((x) => x.id === sideId);
@@ -4524,7 +4934,7 @@
   const README_TEXT = [
     'Wallpcore Manager V1.2 — gerenciador de arquivos + wallpaper ao vivo',
     '',
-    '• Painel esquerdo: armazenamentos (discos, NVMe, SSD, HD, USB, SD card), locais rápidos, lixeira, rede local (pares P2P, FTP, SMB, WebDAV) e nuvem.',
+    '• Painel esquerdo: armazenamentos (discos, NVMe, SSD, HD, USB, SD card), locais rápidos, lixeira, rede local (pares P2P, FTP, SMB, WebDAV) e nuvem (Google Drive, OneDrive, Dropbox, Nextcloud/ownCloud e WebDAV pelo rclone embutido).',
     '• Abas: Imagens, Vídeos, Áudio, Documentos e Apps (.deb/.sh instaláveis; pacotes já instalados são ocultados).',
     '• Painel direito: prévia com play/pause/stop/mudo/volume/velocidade/tela cheia/captura, nome do arquivo, detalhes, aplicação (monitores/áreas de trabalho), exibição automática e conversão.',
     '• Wallpaper: imagens via gsettings; vídeos via extensão GNOME (mpv em segundo plano) com aceleração por hardware ou CPU (GPU=0).',
@@ -4532,7 +4942,7 @@
     '• Rede local P2P: cada instância é par e anfitriã ao mesmo tempo. A descoberta é automática (UDP 47820); o pareamento usa senha opcional e a escrita é liberada por dispositivo.',
     '• Atalhos: Alt+F (painel esquerdo), Alt+Y (painel direito), Alt+M (menu superior), F11 (tela cheia), Ctrl+F (busca), F5 (atualizar), F2 (renomear), Delete (lixeira), Shift+Delete (excluir permanente), Ctrl+C/X/V/D, Ctrl+Shift+K (janela de atalhos).',
     '',
-    'Limitações conhecidas: o GNOME usa o mesmo papel de parede em todas as áreas de trabalho; por monitor o vídeo é suportado pela extensão. FTP/SMB/WebDAV e nuvem abrem via gvfs/conta online do sistema. A senha P2P trafega na rede local sem TLS.',
+    'Limitações conhecidas: o GNOME usa o mesmo papel de parede em todas as áreas de trabalho; por monitor o vídeo é suportado pela extensão. No GNOME 50 as contas Google do gvfs não expõem mais os arquivos; conecte o Google Drive pela seção Nuvem (rclone). FTP/SMB/WebDAV de rede continuam abrindo via gvfs/aplicativo padrão. A senha P2P trafega na rede local sem TLS.',
   ].join('\n');
 
   function helpDialog(topic) {
@@ -4542,7 +4952,7 @@
       return;
     }
     if (topic === 'update') {
-      openModal({ title: 'Verificar atualização', icon: 'refresh', size: 'narrow', bodyHtml: '<p style="font-size:.95rem;line-height:1.5">Você está usando o <strong>' + esc(app.name || 'Wallpcore Manager V1.2') + '</strong> versão <strong>' + esc(app.version || '1.2.1') + '</strong> (motor Rust + Tauri/WebKitGTK).</p><p class="hint">A verificação automática de novas versões pela internet ainda não está integrada. Atualizações são feitas reinstalando o pacote .deb mais recente — suas preferências em ~/.config/wallpcore são preservadas.</p>', footHtml: '<button type="button" class="btn accent-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>' });
+      openModal({ title: 'Verificar atualização', icon: 'refresh', size: 'narrow', bodyHtml: '<p style="font-size:.95rem;line-height:1.5">Você está usando o <strong>' + esc(app.name || 'Wallpcore Manager V1.2') + '</strong> versão <strong>' + esc(app.version || '1.2.2') + '</strong> (motor Rust + Tauri/WebKitGTK).</p><p class="hint">A verificação automática de novas versões pela internet ainda não está integrada. Atualizações são feitas reinstalando o pacote .deb mais recente — suas preferências em ~/.config/wallpcore são preservadas.</p>', footHtml: '<button type="button" class="btn accent-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>' });
       return;
     }
     if (topic === 'contribute') {
@@ -4553,7 +4963,7 @@
       const keys = Object.keys(caps);
       openModal({
         title: 'Sobre o Wallpcore', icon: 'logo', size: 'wide',
-        bodyHtml: '<div style="display:flex;gap:.8rem;align-items:center"><img src="/logo.svg" alt="" style="width:4rem;height:4rem;border-radius:10px"><div><div style="font-size:1.1rem;font-weight:700">' + esc(app.name || 'Wallpcore Manager V1.2') + '</div><div class="hint">Versão ' + esc(app.version || '1.2.1') + ' · ' + esc(app.id || 'com.wallpcore.manager') + ' · motor Rust (wpcore-core) + Tauri v2/WebKitGTK</div></div></div>' +
+        bodyHtml: '<div style="display:flex;gap:.8rem;align-items:center"><img src="/logo.svg" alt="" style="width:4rem;height:4rem;border-radius:10px"><div><div style="font-size:1.1rem;font-weight:700">' + esc(app.name || 'Wallpcore Manager V1.2') + '</div><div class="hint">Versão ' + esc(app.version || '1.2.2') + ' · ' + esc(app.id || 'com.wallpcore.manager') + ' · motor Rust (wpcore-core) + Tauri v2/WebKitGTK</div></div></div>' +
           '<div class="kv"><span class="k">Pasta de configuração</span><span class="v">' + esc(app.configDir || '') + '</span><span class="k">Pasta de dados</span><span class="v">' + esc(app.dataDir || '') + '</span><span class="k">Cache</span><span class="v">' + esc(app.cacheDir || '') + '</span><span class="k">Pasta pessoal</span><span class="v">' + esc(app.home || '') + '</span></div>' +
           '<div><div class="hint" style="margin-bottom:.3rem">Recursos detectados no sistema</div><div class="chips-row">' + keys.map((k) => '<span class="chip' + '" style="display:inline-flex;align-items:center;gap:.25rem;padding:.2rem .5rem;border:1px solid var(--border-color);border-radius:99px;font-size:.76rem">' + ic(caps[k] ? 'check' : 'close') + esc(k) + '</span>').join('') + '</div></div>' +
           '<div class="hint">Inspirado no visual do Livecore Studio (Modelo Inspiração). Mantenedor: Flavio Tiago Solai &lt;solai_music@hotmail.com&gt;.</div>',

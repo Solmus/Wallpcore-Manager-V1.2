@@ -115,6 +115,28 @@ A UI é servida pelo bridge e também embutida no binário; não há bundler.
    exigir a v9 após atualização); pausas automáticas são decididas por `should_pause(...)`
    (bateria abaixo do limite, tela cheia/maximizado).
 
+## Nuvem (rclone + gvfs/GOA)
+
+- `crates/wpcore-core/src/cloud.rs` combina contas do GNOME Online Accounts/gvfs (quando o
+  esquema `Files` está disponível) com o rclone como backend real para Google Drive, OneDrive,
+  Dropbox, Nextcloud/ownCloud e WebDAV.
+- Binário do rclone: `WPCORE_RCLONE` (testes), `rclone` ao lado do executável
+  (`/opt/wallpcore-manager/rclone` no `.deb`) e por fim `PATH`.
+- OAuth (`cloud.oauthStart/Status/Cancel/Open`): executa
+  `rclone authorize <tipo> --auth-no-open-browser`, detecta a URL local de retorno, abre no
+  navegador (`xdg-open`; desativável com `WPCORE_CLOUD_NO_BROWSER=1`), extrai o token JSON e
+  cria o remoto com `rclone config create --non-interactive`. Cancelar encerra o processo sem
+  deixar remoto na configuração.
+- Nextcloud/WebDAV (`cloud.addWebdav`): `rclone config create --obscure` com a senha ofuscada;
+  Nextcloud completa `/remote.php/dav/files/<usuário>/`; a conexão é validada com `rclone lsd`
+  e o remoto é removido se falhar.
+- Montagens: `rclone mount --daemon --vfs-cache-mode writes` em
+  `/run/user/<uid>/wpcore-manager/cloud/<slug>-<hash>` (`WPCORE_CLOUD_MOUNT_ROOT` nos testes);
+  a UI navega pela pasta montada com os mesmos RPCs de arquivos. Ao encerrar o app,
+  `cloud::shutdown_mounts()` desmonta as montagens rclone gerenciadas. Metadados amigáveis
+  (rótulo/e-mail/provedor) ficam em `~/.config/wpcore-manager/cloud.json`; a configuração do
+  rclone permanece em `~/.config/rclone/rclone.conf` (overrides `WPCORE_RCLONE_CONFIG`/`RCLONE_CONFIG`).
+
 ## P2P (rede local)
 
 - Descoberta: `Discovery` (thread UDP broadcast) anuncia `{id, name, port, passwordRequired,
@@ -127,8 +149,9 @@ A UI é servida pelo bridge e também embutida no binário; não há bundler.
 
 ## Empacotamento e assinatura
 
-- `packaging/build-deb.sh` compila release, monta a árvore Debian em diretório temporário,
-  gera `dist/wallpcore-manager_1.2.1_amd64.deb`, assina com GPG (`.asc`), exporta a chave
+- `packaging/build-deb.sh` compila release, monta a árvore Debian em diretório temporário
+  (incluindo o rclone embutido em `/opt/wallpcore-manager/rclone` e o respectivo copyright),
+  gera `dist/wallpcore-manager_1.2.2_amd64.deb`, assina com GPG (`.asc`), exporta a chave
   pública para `keys/` e gera `dist/SHA256SUMS` + `.asc`.
 - `postinst`/`postrm` atualizam caches de desktop e ícones.
 - A extensão GNOME é instalada no primeiro uso por usuário (não requer root).

@@ -162,6 +162,7 @@ fn main() {
             Ok(())
         })
         .run(context);
+    wpcore_core::cloud::shutdown_mounts();
     if let Err(e) = result {
         eprintln!("wallpcore-manager: erro na interface: {e}");
         std::process::exit(1);
