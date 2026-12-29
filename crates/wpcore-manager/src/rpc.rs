@@ -9,9 +9,10 @@ use wpcore_core::convert::{self, ConvertPlan, VideoOptions};
 use wpcore_core::net::{self, Peer};
 use wpcore_core::settings::{self, Settings};
 use wpcore_core::util;
-use wpcore_core::{apps, archive, cloud, files, gnome, media, monitors, storage, trash, wallpaper};
+use wpcore_core::update as updater;
+use wpcore_core::{apps, archive, cloud, files, gnome, media, monitors, openwith, storage, trash, wallpaper};
 
-use crate::state::{AppState, Job};
+use crate::state::{AppState, Job, UpdaterState};
 
 fn s(params: &Value, key: &str) -> Option<String> {
     params.get(key).and_then(|v| v.as_str()).map(|v| v.to_string())
@@ -56,6 +57,11 @@ pub async fn dispatch(state: Arc<AppState>, method: &str, params: Value) -> Resu
             });
             Ok(json!({"ok": true}))
         }
+        "app.relaunch" => app_relaunch(),
+        "update.check" => update_check(&state, &params).await,
+        "update.status" => to_value(state.updater.lock().unwrap().clone()),
+        "update.download" => update_download(&state, &params),
+        "update.install" => update_install(&state, &params),
         "env.detect" => Ok(wallpaper::detect_environment()),
         "gnome.detect" => Ok(gnome::detect()),
         "battery.status" => battery_status(),
@@ -134,6 +140,8 @@ pub async fn dispatch(state: Arc<AppState>, method: &str, params: Value) -> Resu
         "file.properties" => file_properties(&params).await,
         "file.open" => file_open(&params),
         "file.openTerminal" => file_open_terminal(&params),
+        "openwith.apps" => openwith_apps(&params).await,
+        "openwith.open" => openwith_open(&params).await,
         "file.duplicates" => file_duplicates(&params).await,
         "file.share" => file_share(&params),
         "dialog.pickFile" => dialog_pick_file(&params),
@@ -330,10 +338,309 @@ fn battery_status() -> Result<Value, String> {
     Ok(json!({"capacity": capacity, "discharging": discharging}))
 }
 
+fn app_relaunch() -> Result<Value, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("não foi possível localizar o binário: {e}"))?;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        let _ = Command::new("sh")
+            .arg("-c")
+            .arg("sleep 1; exec \"$0\"")
+            .arg(&exe)
+            .spawn();
+        cloud::shutdown_mounts();
+        std::process::exit(0);
+    });
+    Ok(json!({"ok": true}))
+}
+
+// ---------------------------------------------------------------------------
+// Atualizações (GitHub Releases)
+// ---------------------------------------------------------------------------
+
+async fn update_check(state: &Arc<AppState>, params: &Value) -> Result<Value, String> {
+    let force = b(params, "force", false);
+    let (interval_days, paused, disabled, last_check) = {
+        let guard = state.settings.lock().unwrap();
+        let days = match guard.update_interval_days {
+            7 => 7,
+            30 => 30,
+            _ => 1,
+        };
+        (days, guard.update_paused, guard.update_disabled, guard.update_last_check)
+    };
+    if !force {
+        if disabled || paused {
+            return Ok(json!({
+                "skipped": true,
+                "reason": if disabled { "disabled" } else { "paused" },
+                "intervalDays": interval_days,
+                "lastCheck": last_check,
+            }));
+        }
+        let now = util::now_secs();
+        let interval_secs = interval_days * 24 * 3600;
+        if last_check > 0 && now < last_check.saturating_add(interval_secs) {
+            return Ok(json!({
+                "skipped": true,
+                "reason": "not-due",
+                "intervalDays": interval_days,
+                "lastCheck": last_check,
+                "nextCheck": last_check.saturating_add(interval_secs),
+            }));
+        }
+    }
+    let mut result = tokio::task::spawn_blocking(updater::fetch_latest)
+        .await
+        .map_err(|e| e.to_string())??;
+    let now = util::now_secs();
+    {
+        let mut guard = state.settings.lock().unwrap();
+        guard.update_last_check = now;
+        let _ = settings::save(&guard);
+    }
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("checkedAt".into(), json!(now));
+        obj.insert("intervalDays".into(), json!(interval_days));
+        obj.insert("paused".into(), json!(paused));
+        obj.insert("disabled".into(), json!(disabled));
+    }
+    Ok(result)
+}
+
+/// Confere se o arquivo é um pacote Debian/ar comum (assinatura `!<arch>\n` e
+/// membro `debian-binary`), evitando instalar arquivos apenas renomeados.
+fn is_deb_package(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 512];
+    let n = file.read(&mut head).unwrap_or(0);
+    let head = &head[..n];
+    head.starts_with(b"!<arch>\n") && head.windows(b"debian-binary".len()).any(|w| w == b"debian-binary")
+}
+
+fn sanitize_update_name(raw: &str) -> Option<String> {
+    let name = Path::new(raw).file_name()?.to_string_lossy().to_string();
+    if name != raw || raw.is_empty() || raw.contains('/') || raw.contains('\\') || raw.contains("..") {
+        return None;
+    }
+    let lower = name.to_lowercase();
+    if lower.ends_with(".deb") || lower.ends_with(".appimage") {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn update_download(state: &Arc<AppState>, params: &Value) -> Result<Value, String> {
+    let url = req_s(params, "url")?;
+    if !url.starts_with(updater::RELEASE_DOWNLOAD_PREFIX) {
+        return Err("URL de atualização inválida (use a release oficial do GitHub)".into());
+    }
+    let raw_name = req_s(params, "name")?;
+    let name = sanitize_update_name(&raw_name)
+        .ok_or_else(|| "nome de arquivo de atualização inválido".to_string())?;
+    let version = s(params, "version").unwrap_or_default();
+    let total = u64_of(params, "size", 0);
+    let sha256 = s(params, "sha256").unwrap_or_default();
+    let dir = util::cache_dir().join("updates");
+    util::ensure_dir(&dir).map_err(|e| format!("não foi possível criar {}: {e}", dir.display()))?;
+    let dest = dir.join(&name);
+    let dest_str = dest.to_string_lossy().to_string();
+
+    {
+        let current = state.updater.lock().unwrap();
+        if current.status == "downloading" || current.status == "installing" {
+            return Err("já existe um download ou instalação de atualização em andamento".into());
+        }
+    }
+
+    // Se o arquivo já foi baixado em uma tentativa anterior (mesmo tamanho e
+    // SHA-256 quando informado), reaproveita em vez de baixar novamente.
+    // Symlinks nunca são reaproveitados nem sobrescritos.
+    let regular_file = std::fs::symlink_metadata(&dest)
+        .map(|m| m.file_type().is_file())
+        .unwrap_or(false);
+    if regular_file {
+        let actual = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+        let size_ok = total == 0 || actual == total;
+        let hash_ok = sha256.is_empty()
+            || files::sha256_file(&dest)
+                .map(|got| got.eq_ignore_ascii_case(&sha256))
+                .unwrap_or(false);
+        if size_ok && hash_ok {
+            let downloaded_msg = if name.to_lowercase().ends_with(".deb") {
+                "Download concluído (100%) — pronto para instalar".to_string()
+            } else {
+                "Download concluído (100%) — substitua o AppImage manualmente pelo arquivo baixado".to_string()
+            };
+            let mut guard = state.updater.lock().unwrap();
+            *guard = UpdaterState {
+                status: "downloaded".into(),
+                progress: 100.0,
+                downloaded: actual,
+                total: if total > 0 { total } else { actual },
+                version,
+                asset_name: name,
+                path: dest_str,
+                message: downloaded_msg,
+                error: String::new(),
+            };
+            return Ok(json!({"ok": true, "already": true, "download": guard.clone()}));
+        }
+    }
+
+    {
+        let mut guard = state.updater.lock().unwrap();
+        *guard = UpdaterState {
+            status: "downloading".into(),
+            progress: 0.0,
+            downloaded: 0,
+            total,
+            version,
+            asset_name: name.clone(),
+            path: dest_str.clone(),
+            message: "Iniciando download…".into(),
+            error: String::new(),
+        };
+    }
+
+    let state_thread = state.clone();
+    let dest_thread = dest.clone();
+    std::thread::spawn(move || {
+        let progress_state = state_thread.clone();
+        let mut on_progress = move |got: u64, total_now: u64| {
+            let mut guard = progress_state.updater.lock().unwrap();
+            if guard.status == "downloading" {
+                let known_total = if total_now > 0 { total_now } else { guard.total };
+                guard.total = known_total;
+                guard.downloaded = if known_total > 0 { got.min(known_total) } else { got };
+                guard.progress = if known_total > 0 {
+                    ((got as f64 / known_total as f64) * 100.0).clamp(0.0, 99.5)
+                } else {
+                    0.0
+                };
+                guard.message = "Baixando atualização…".into();
+            }
+        };
+        let result = updater::download_file(&url, &dest_thread, total, &sha256, &mut on_progress);
+        let mut guard = state_thread.updater.lock().unwrap();
+        match result {
+            Ok(size) => {
+                guard.status = "downloaded".into();
+                guard.progress = 100.0;
+                guard.downloaded = size;
+                guard.total = if total > 0 { total } else { size };
+                guard.message = if guard.asset_name.to_lowercase().ends_with(".deb") {
+                    "Download concluído (100%) — pronto para instalar".into()
+                } else {
+                    "Download concluído (100%) — substitua o AppImage manualmente pelo arquivo baixado".into()
+                };
+                guard.error.clear();
+            }
+            Err(e) => {
+                guard.status = "error".into();
+                guard.message = e.clone();
+                guard.error = e;
+            }
+        }
+    });
+
+    let guard = state.updater.lock().unwrap();
+    Ok(json!({"ok": true, "already": false, "download": guard.clone()}))
+}
+
+fn update_install(state: &Arc<AppState>, params: &Value) -> Result<Value, String> {
+    let updates_dir = util::cache_dir().join("updates");
+    let path_str = s(params, "path")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| state.updater.lock().unwrap().path.clone());
+    if path_str.is_empty() {
+        return Err("nenhuma atualização baixada para instalar".into());
+    }
+    let path = PathBuf::from(&path_str);
+    // Rejeita symlinks e exige arquivo regular dentro da pasta de atualizações.
+    let meta = std::fs::symlink_metadata(&path)
+        .map_err(|_| "arquivo da atualização não encontrado".to_string())?;
+    if !meta.file_type().is_file() {
+        return Err("arquivo de atualização inválido".into());
+    }
+    let canon_dir = std::fs::canonicalize(&updates_dir)
+        .map_err(|_| "pasta de atualizações inválida".to_string())?;
+    let canon_path = std::fs::canonicalize(&path)
+        .map_err(|_| "arquivo da atualização não encontrado".to_string())?;
+    if canon_path.parent() != Some(canon_dir.as_path()) {
+        return Err("arquivo de atualização inválido".into());
+    }
+    if !path_str.to_lowercase().ends_with(".deb") {
+        return Err("a instalação automática é suportada apenas para o pacote .deb; para AppImage, substitua o arquivo manualmente".into());
+    }
+    if !is_deb_package(&canon_path) {
+        return Err("o arquivo baixado não é um pacote .deb válido".into());
+    }
+    let install_path = canon_path;
+    if util::which("pkexec").is_none() {
+        return Err("pkexec não encontrado (instale policykit-1)".into());
+    }
+    {
+        let mut guard = state.updater.lock().unwrap();
+        if guard.status == "installing" {
+            return Err("já existe uma instalação de atualização em andamento".into());
+        }
+        guard.status = "installing".into();
+        guard.progress = 100.0;
+        guard.path = path_str.clone();
+        guard.message = "Instalando atualização (autorize no PolicyKit)…".into();
+        guard.error.clear();
+    }
+    let state_thread = state.clone();
+    std::thread::spawn(move || {
+        let output = if util::which("apt-get").is_some() {
+            Command::new("pkexec")
+                .arg("apt-get")
+                .arg("install")
+                .arg("-y")
+                .arg(&install_path)
+                .env("DEBIAN_FRONTEND", "noninteractive")
+                .output()
+        } else {
+            Command::new("pkexec").arg("dpkg").arg("-i").arg(&install_path).output()
+        };
+        let mut guard = state_thread.updater.lock().unwrap();
+        match output {
+            Ok(out) if out.status.success() => {
+                guard.status = "installed".into();
+                guard.progress = 100.0;
+                guard.message = "Atualização instalada. Reinicie o Wallpcore Manager para usar a nova versão.".into();
+                guard.error.clear();
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let detail = if !stderr.is_empty() { stderr } else { stdout };
+                let tail = detail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("erro desconhecido").trim().to_string();
+                guard.status = "error".into();
+                guard.error = detail;
+                guard.message = format!("Falha ao instalar atualização: {tail}");
+            }
+            Err(e) => {
+                guard.status = "error".into();
+                guard.error = e.to_string();
+                guard.message = format!("Falha ao executar a instalação: {e}");
+            }
+        }
+    });
+    Ok(json!({"ok": true, "message": "Instalação iniciada"}))
+}
+
 fn settings_patch(state: &Arc<AppState>, params: &Value) -> Result<Value, String> {
     let patch = params.get("patch").cloned().unwrap_or_else(|| json!({}));
     let mut guard = state.settings.lock().unwrap();
     settings::apply_patch(&mut guard, &patch)?;
+    if !matches!(guard.update_interval_days, 1 | 7 | 30) {
+        guard.update_interval_days = 1;
+    }
     settings::save(&guard)?;
     let updated = guard.clone();
     drop(guard);
@@ -753,6 +1060,65 @@ fn file_open(params: &Value) -> Result<Value, String> {
         .spawn()
         .map_err(|e| format!("xdg-open: {e}"))?;
     Ok(json!({"ok": true}))
+}
+
+async fn openwith_apps(params: &Value) -> Result<Value, String> {
+    let mime = if let Some(m) = s(params, "mime").filter(|m| !m.trim().is_empty()) {
+        m.trim().to_string()
+    } else if let Some(p) = s(params, "path").filter(|p| !p.trim().is_empty()) {
+        let pb = PathBuf::from(&p);
+        let is_dir = pb.is_dir();
+        let name = pb
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let (_, ext) = util::split_name(&name);
+        files::mime_for(&ext, is_dir)
+    } else {
+        String::new()
+    };
+    let mime_for_task = mime.clone();
+    let (apps, default_id) = tokio::task::spawn_blocking(move || openwith::list_for(&mime_for_task))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "mime": mime,
+        "apps": apps,
+        "defaultId": default_id,
+    }))
+}
+
+async fn openwith_open(params: &Value) -> Result<Value, String> {
+    let app = req_s(params, "app")?;
+    let mut paths = paths_of(params, "paths");
+    if let Some(p) = s(params, "path").filter(|p| !p.trim().is_empty()) {
+        let pb = PathBuf::from(p);
+        if !paths.contains(&pb) {
+            paths.push(pb);
+        }
+    }
+    let path_list: Vec<String> = paths
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    if path_list.is_empty() {
+        return Err("nenhum arquivo informado".into());
+    }
+    let remember = b(params, "remember", false);
+    let mime = s(params, "mime").unwrap_or_default();
+    let app_for_task = app.clone();
+    let name = tokio::task::spawn_blocking(move || openwith::launch_with(&app_for_task, &path_list))
+        .await
+        .map_err(|e| e.to_string())??;
+    let mut message = format!("Abrindo com {name}");
+    if remember && !mime.trim().is_empty() {
+        if let Err(e) = openwith::set_default(&app, mime.trim()) {
+            message = format!("Abrindo com {name} (não foi possível definir como padrão: {e})");
+        } else {
+            message = format!("Abrindo com {name} · padrão para {mime}");
+        }
+    }
+    Ok(serde_json::json!({"ok": true, "app": app, "name": name, "message": message}))
 }
 
 fn file_open_terminal(params: &Value) -> Result<Value, String> {

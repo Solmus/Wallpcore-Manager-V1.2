@@ -1,4 +1,4 @@
-/* Wallpcore Manager V1.3 — interface (JS puro, sem dependências externas).
+/* Wallpcore Manager V1.4 — interface (JS puro, sem dependências externas).
    Conversa com o motor Rust via RPC (/rpc) e streaming (/file, /thumb). */
 (function () {
   'use strict';
@@ -11,6 +11,7 @@
   const CATS = [
     { id: 'images', label: 'Imagens', icon: 'image', cat: 'image' },
     { id: 'videos', label: 'Vídeos', icon: 'video', cat: 'video' },
+    { id: 'audio', label: 'Áudio', icon: 'audio', cat: 'audio' },
     { id: 'documents', label: 'Documentos', icon: 'document', cat: 'document' },
     { id: 'apps', label: 'Apps', icon: 'app', cat: 'app' },
   ];
@@ -122,6 +123,7 @@
     menuHidden: false,
     sidebarSections: {},
     themeIcons: null,
+    update: { checking: false, result: null, error: '', download: null, downloadSource: null, retryMode: 'download' },
   };
 
   // ------------------------------------------------------------------ RPC
@@ -1004,6 +1006,7 @@
       { label: 'Pausar vídeo com janela maximizada', icon: 'monitor', checked: !!st.pauseMaximized, action: () => patchSettings({ pauseMaximized: !st.pauseMaximized }) },
       { separator: true },
       { label: 'Atalhos…', icon: 'keyboard', keys: shortcutKeys('shortcuts-window', 'Ctrl+Shift+K'), action: openShortcutsWindow },
+      { label: 'Atualizações…', icon: 'download', action: openUpdatesDialog },
       { label: 'Instalar/atualizar suporte a vídeo', icon: 'download', action: installVideoSupport },
       { label: 'Ambiente e diagnóstico', icon: 'sliders', action: envDialog },
       { separator: true },
@@ -1013,7 +1016,8 @@
   function helpItems() {
     return [
       { label: 'Leia-me (README)', icon: 'document', keys: 'F1', action: () => helpDialog('readme') },
-      { label: 'Verificar atualização', icon: 'refresh', action: () => helpDialog('update') },
+      { label: 'Verificar atualizações agora', icon: 'refresh', action: manualCheckUpdates },
+      { label: 'Atualizações…', icon: 'download', action: openUpdatesDialog },
       { label: 'Contribuir ↗', icon: 'share', action: () => helpDialog('contribute') },
       { label: 'Sobre o Wallpcore', icon: 'info', action: () => helpDialog('about') },
       { separator: true },
@@ -1070,7 +1074,7 @@
     }
     renderRightControls();
     const brand = $('#brandBtn');
-    if (brand) brand.title = 'Wallpcore Manager V1.3';
+    if (brand) brand.title = 'Wallpcore Manager V1.4';
   }
 
   function renderRightControls() {
@@ -1197,6 +1201,7 @@
         ];
       },
       gearBtn: () => gearMenuItems(),
+      updateBtn: () => updateMenuItems(),
     };
     for (const [id, items] of Object.entries(map)) {
       const el = $('#' + id);
@@ -1793,6 +1798,73 @@
     });
   }
 
+  // Barra de endereço editável: clique num segmento do caminho (breadcrumb) abre a pasta;
+  // clique na área vazia após o último segmento entra em edição (Backspace, Ctrl+C/Ctrl+V e Enter).
+  const addrEdit = { active: false, busy: false, seq: 0 };
+  function addrCanEdit() { return (U.view === 'files' || U.view === 'category') && !!U.dir; }
+  function normalizeAddrPath(raw) {
+    const home = normalizeFolderPath(U.home || '/home');
+    let s = String(raw == null ? '' : raw).trim();
+    if (!s) return home;
+    if (s === '~') s = home;
+    else if (s.startsWith('~/')) s = home.replace(/\/+$/, '') + s.slice(1);
+    if (!s.startsWith('/')) {
+      const base = normalizeFolderPath(U.dir || home);
+      s = (base === '/' ? '' : base) + '/' + s;
+    }
+    const segs = [];
+    for (const seg of s.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') segs.pop();
+      else segs.push(seg);
+    }
+    return '/' + segs.join('/');
+  }
+  function startAddrEdit() {
+    if (addrEdit.active || !addrCanEdit()) return;
+    const area = $('#addrArea'), input = $('#addrInput');
+    if (!area || !input) return;
+    addrEdit.active = true; addrEdit.busy = false; addrEdit.seq++;
+    input.value = U.dir || '';
+    area.classList.add('editing');
+    input.focus({ preventScroll: true });
+    const end = input.value.length;
+    try { input.setSelectionRange(end, end); } catch (_) {}
+  }
+  function stopAddrEdit() {
+    if (!addrEdit.active) return;
+    addrEdit.active = false; addrEdit.busy = false; addrEdit.seq++;
+    const area = $('#addrArea'), input = $('#addrInput');
+    if (input) {
+      if (document.activeElement === input) input.blur();
+      input.value = '';
+    }
+    if (area) area.classList.remove('editing');
+    renderBreadcrumb();
+  }
+  async function submitAddrEdit() {
+    if (!addrEdit.active || addrEdit.busy) return;
+    const input = $('#addrInput');
+    if (!input) return;
+    const target = normalizeAddrPath(input.value);
+    const seq = addrEdit.seq;
+    addrEdit.busy = true;
+    try {
+      const res = await rpc('dir.list', { path: target, showHidden: U.showHidden });
+      if (!addrEdit.active || seq !== addrEdit.seq) return;
+      const dest = (res && res.path) || target;
+      stopAddrEdit();
+      await openFilesViewTo(dest);
+    } catch (e) {
+      if (!addrEdit.active || seq !== addrEdit.seq) return;
+      addrEdit.busy = false;
+      input.focus({ preventScroll: true });
+      const end = input.value.length;
+      try { input.setSelectionRange(end, end); } catch (_) {}
+      toast('Diretório inválido: ' + (e.message || String(e)), 'error');
+    }
+  }
+
   function renderBreadcrumb() {
     const el = $('#breadcrumb');
     if (!el) return;
@@ -1842,19 +1914,20 @@
     const fwd = $('#forwardBtn'); if (fwd) fwd.disabled = U.forwardStack.length === 0;
     const down = $('#downBtn'); if (down) down.disabled = !U.viewedDirs.some((d) => d && d !== U.dir);
     const home = $('#homeBtn'); if (home) home.disabled = false;
+    const area = $('#addrArea');
     const tail = $('#addrTail');
+    const addr = (U.view === 'files' || U.view === 'category') ? (U.dir || '') : '';
+    if (area) area.classList.toggle('addr-editable', !!addr);
     if (tail) {
-      const addr = (U.view === 'files' || U.view === 'category') ? (U.dir || '') : '';
+      tail.disabled = false;
+      tail.innerHTML = '';
+      tail.dataset.addr = addr;
       if (addr) {
-        tail.disabled = false;
-        tail.innerHTML = '<span class="addr-selected" title="Caminho completo já selecionado — clique para copiar">' + esc(addr) + '</span>';
-        tail.title = 'Clique para copiar o caminho: ' + addr;
-        tail.dataset.addr = addr;
+        tail.title = 'Clique para editar o endereço (Backspace apaga, Ctrl+C/Ctrl+V e Enter abre a pasta)';
+        tail.setAttribute('aria-label', 'Editar endereço: ' + addr);
       } else {
-        tail.disabled = false;
-        tail.innerHTML = '';
-        tail.dataset.addr = '';
         tail.title = 'Caminho do diretório atual';
+        tail.removeAttribute('aria-label');
       }
     }
   }
@@ -2258,7 +2331,8 @@
     const dirLine = showDir ? '<span class="card-dir" title="' + esc(entry.path) + '">' + esc(parentOf(entry.path)) + '</span>' : '';
     const shownStem = customLabel || parts.stem;
     const shownExt = customLabel ? '' : parts.ext;
-    return '<div class="card' + (entry.isDir ? ' is-dir' : '') + sel + cutCls + '" data-path="' + esc(entry.path) + '" data-idx="' + idx + '" draggable="true" title="' + esc(entry.name + '\n' + entry.path) + '">' +
+    const hoverHint = !entry.isDir && (entry.category === 'image' || entry.category === 'video') ? '\n\nPressione enter para aplicar como plano de fundo' : '';
+    return '<div class="card' + (entry.isDir ? ' is-dir' : '') + sel + cutCls + '" data-path="' + esc(entry.path) + '" data-idx="' + idx + '" draggable="true" title="' + esc(entry.name + '\n' + entry.path + hoverHint) + '">' +
       '<div class="card-thumb"><span class="card-badge">' + renderIcon(iconName) + '</span>' + live + thumbInner + '</div>' +
       '<div class="card-info"><span class="card-name"><span class="name-stem">' + esc(shownStem) + '</span>' + (shownExt ? '<span class="card-ext">' + esc(shownExt) + '</span>' : '') + '</span>' +
       '<span class="card-details">' + details.join('') + '</span>' + dirLine + '</div></div>';
@@ -2429,9 +2503,7 @@
 
   async function primaryAction(entry) {
     if (entry.isDir) { await navigateTo(entry.path); return; }
-    if (entry.category === 'image') { await applyWallpaper(entry.path, 'image'); return; }
-    if (entry.category === 'video') { await applyWallpaper(entry.path, 'video'); return; }
-    if (entry.category === 'audio') { setPreview(entry); previewPlay(); return; }
+    if (entry.category === 'audio') { setPreview(entry); openWithDialog([entry.path], { media: true }); return; }
     if (entry.category === 'app') { installApp(entry); return; }
     if (isArchive(entry)) { openExtractDialog(entry); return; }
     try { await rpc('file.open', { path: entry.path }); } catch (e) { toast(e.message, 'error'); }
@@ -2841,6 +2913,7 @@
     const key = previewKey();
     if (body.dataset.key !== key) {
       body.dataset.key = key;
+      stopAudioViz();
       const entry = p.entry;
       let mediaHtml = '';
       let stageCls = 'preview-stage';
@@ -2850,9 +2923,17 @@
         mediaHtml = '<img id="previewImg" src="' + esc(fileUrl(p.path)) + '" alt="' + esc(baseName(p.path)) + '" draggable="false">';
       } else if (p.kind === 'video' || p.kind === 'audio') {
         if (p.kind === 'audio') stageCls += ' audio-mode';
-        mediaHtml = (p.kind === 'audio' ? '<div class="preview-audio-art">' + ic('audio') + '<span class="ui-text">' + esc(baseName(p.path)) + '</span></div>' : '') +
+        mediaHtml = (p.kind === 'audio'
+            ? '<div class="preview-audio-art">' +
+              '<canvas id="previewWave" class="preview-wave" aria-hidden="true"></canvas>' +
+              '<div class="preview-audio-info">' +
+              '<span class="preview-audio-ico">' + ic('audio') + '</span>' +
+              '<span class="preview-audio-name ui-text">' + esc(baseName(p.path)) + '</span>' +
+              '<span class="preview-audio-hint">Ondas em tempo real · duplo clique para abrir com...</span>' +
+              '</div></div>'
+            : '') +
           '<video id="previewVideo" playsinline preload="metadata"></video>' +
-          '<div class="preview-empty" id="previewVideoError" hidden>' + ic('video') + '<span>Formato não reproduzível na prévia interna.</span><button type="button" class="btn small" id="pvOpenExternal">Abrir no player do sistema</button></div>';
+          '<div class="preview-empty" id="previewVideoError" hidden>' + (p.kind === 'audio' ? ic('audio') : ic('video')) + '<span>Formato não reproduzível na prévia interna.</span><button type="button" class="btn small" id="pvOpenExternal">' + (p.kind === 'audio' ? 'Abrir com...' : 'Abrir no player do sistema') + '</button></div>';
       } else {
         const iconName = entry ? categoryIcon(entry) : 'file';
         mediaHtml = '<div class="preview-empty">' + ic(iconName) + '<span>Prévia não disponível para <strong>' + esc(baseName(p.path)) + '</strong> (' + esc(CAT_LABEL[entry && entry.category] || 'arquivo') + ').</span><button type="button" class="btn small" id="pvOpenExternal">Abrir com o aplicativo padrão</button></div>';
@@ -2882,7 +2963,7 @@
         (p.kind ? '<button type="button" class="btn small accent-btn" id="pvApply" title="Aplicar como papel de parede">' + ic('image') + '<span class="ui-text">Aplicar wallpaper</span></button>' : '') +
         (showTransport ? '<button type="button" class="btn small" id="pvWallStop" title="Encerrar vídeo ao vivo do wallpaper">' + ic('stop') + '<span class="ui-text">Parar vídeo</span></button>' : '') +
         (p.kind ? '<select id="pvScale" class="input" style="width:auto;height:1.85rem;font-size:.8rem" title="Escala do wallpaper">' + scaleOpts.map(([v, l]) => '<option value="' + v + '"' + (v === curScale ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' : '') +
-        (p.path && p.kind !== 'image' ? '<button type="button" class="btn small ghost-btn" id="pvOpen" title="Abrir com o app padrão">' + ic('open') + '</button>' : '') +
+        (p.path && p.kind !== 'image' ? '<button type="button" class="btn small ghost-btn" id="pvOpen" title="' + (p.kind === 'audio' ? 'Abrir com... (escolher player)' : 'Abrir com o app padrão') + '">' + ic('open') + '</button>' : '') +
         '</div>' +
         (p.kind ? '<div class="preview-meta" id="pvMeta"></div>' : '') +
         ((p.kind === 'video' || p.kind === 'audio') ? '<div class="preview-row" style="flex-wrap:wrap;gap:.3rem;margin-top:.4rem" title="Parâmetros usados na conversão rápida e na janela Converter">' +
@@ -2899,8 +2980,109 @@
     updatePreviewMeta();
   }
 
+  // Visualizador de ondas do áudio (Canvas + WebAudio AnalyserNode, com fallback animado).
+  let audioViz = null;
+  let previewAudioCtx = null;
+  function stopAudioViz() {
+    if (!audioViz) return;
+    try { cancelAnimationFrame(audioViz.raf); } catch (_) {}
+    try { if (audioViz.src) audioViz.src.disconnect(); } catch (_) {}
+    try { if (audioViz.analyser) audioViz.analyser.disconnect(); } catch (_) {}
+    audioViz = null;
+  }
+  function resumePreviewAudio() {
+    const ctx = previewAudioCtx || (audioViz && audioViz.ctx);
+    if (ctx && ctx.state === 'suspended') { try { const pr = ctx.resume(); if (pr && pr.catch) pr.catch(() => {}); } catch (_) {} }
+  }
+  function startAudioViz(video) {
+    stopAudioViz();
+    const canvas = $('#previewWave');
+    if (!canvas) return;
+    const c2d = canvas.getContext('2d');
+    if (!c2d) return;
+    let ctx = null, src = null, analyser = null;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        if (!previewAudioCtx) previewAudioCtx = new AC();
+        ctx = previewAudioCtx;
+        if (ctx.state === 'suspended') { try { const pr = ctx.resume(); if (pr && pr.catch) pr.catch(() => {}); } catch (_) {} }
+        src = ctx.createMediaElementSource(video);
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.8;
+        src.connect(analyser);
+        analyser.connect(ctx.destination);
+      }
+    } catch (_) {
+      // WebAudio indisponível/bloqueado: usa animação simulada.
+      try { if (src) src.disconnect(); } catch (__) {}
+      analyser = null; src = null;
+    }
+    const tone = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#e05a47';
+    const levels = new Float32Array(128);
+    let fakeT = 0;
+    const freq = analyser ? new Uint8Array(analyser.frequencyBinCount) : null;
+    const draw = () => {
+      if (!audioViz || audioViz.canvas !== canvas) return;
+      const w = canvas.clientWidth || 260, h = canvas.clientHeight || 120;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      c2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c2d.clearRect(0, 0, w, h);
+      const playing = !!(video && !video.paused && !video.ended && !video.error);
+      if (analyser && freq) {
+        try { analyser.getByteFrequencyData(freq); } catch (_) {}
+      }
+      const bars = Math.max(24, Math.min(120, Math.floor(w / 8)));
+      const gap = Math.max(1.5, (w / bars) * 0.32);
+      const bw = Math.max(2, (w - gap * (bars - 1)) / bars);
+      const mid = h / 2;
+      const maxH = Math.max(8, h * 0.78);
+      fakeT += 0.06;
+      for (let i = 0; i < bars; i++) {
+        let target = 0;
+        if (analyser && freq) {
+          // Distribuição logarítmica: destaca graves/médios e mantém agudos visíveis.
+          const t0 = i / bars, t1 = (i + 1) / bars;
+          const b0 = Math.min(freq.length - 1, Math.floor(Math.pow(t0, 1.5) * freq.length * 0.72));
+          const b1 = Math.max(b0 + 1, Math.min(freq.length, Math.floor(Math.pow(t1, 1.5) * freq.length * 0.72) + 1));
+          let sum = 0, n = 0;
+          for (let b = b0; b < b1; b++) { sum += freq[b]; n++; }
+          target = n ? (sum / n) / 255 : 0;
+          target = Math.min(1, Math.pow(target, 1.25) * 1.35);
+        } else if (playing) {
+          const env = 0.35 + 0.65 * Math.abs(Math.sin(fakeT * (0.6 + (i % 7) * 0.11) + i * 0.43));
+          const pulse = 0.55 + 0.45 * Math.abs(Math.sin(fakeT * 0.9 + i * 0.17));
+          target = env * pulse * (0.45 + 0.55 * Math.sin((i + 1) / (bars + 1) * Math.PI));
+        }
+        // Ataque rápido e decaimento suave (sensação de batida).
+        const lv = levels[i];
+        levels[i] = target > lv ? lv * 0.35 + target * 0.65 : lv * 0.86 + target * 0.14;
+        const amp = Math.max(0.03, levels[i]);
+        const bh = Math.max(2, amp * maxH);
+        const x = i * (bw + gap);
+        const y = mid - bh / 2;
+        const r = Math.min(bw / 2, bh / 2, 3);
+        c2d.globalAlpha = 0.55 + Math.min(0.45, amp);
+        c2d.fillStyle = tone;
+        c2d.beginPath();
+        if (c2d.roundRect) c2d.roundRect(x, y, bw, bh, r);
+        else c2d.rect(x, y, bw, bh);
+        c2d.fill();
+      }
+      c2d.globalAlpha = 1;
+      audioViz.raf = requestAnimationFrame(draw);
+    };
+    audioViz = { canvas, video, ctx, src, analyser, raf: requestAnimationFrame(draw) };
+  }
+
   function initPreviewMedia() {
     const p = U.preview;
+    stopAudioViz();
     const v = $('#previewVideo');
     if (v && p.path) {
       v.volume = Math.max(0, Math.min(1, (Number(U.settings.volume) || 100) / 100));
@@ -2909,14 +3091,21 @@
       v.src = fileUrl(p.path);
       v.addEventListener('loadedmetadata', () => { U.preview.dur = v.duration || 0; updatePreviewControls(); });
       v.addEventListener('timeupdate', () => { U.preview.time = v.currentTime || 0; updatePreviewControls(); });
-      v.addEventListener('play', () => { U.preview.playing = true; updatePreviewControls(); });
+      v.addEventListener('play', () => { U.preview.playing = true; if (p.kind === 'audio') resumePreviewAudio(); updatePreviewControls(); });
       v.addEventListener('pause', () => { U.preview.playing = false; updatePreviewControls(); });
       v.addEventListener('ended', () => { U.preview.playing = false; updatePreviewControls(); });
       v.addEventListener('error', () => {
         const err = $('#previewVideoError'); if (err) err.hidden = false;
         const vid = $('#previewVideo'); if (vid) vid.style.display = 'none';
       });
-      v.addEventListener('dblclick', () => enterPreviewFs());
+      v.addEventListener('dblclick', () => {
+        if (p.kind === 'audio') openWithDialog([p.path], { media: true });
+        else enterPreviewFs();
+      });
+      if (p.kind === 'audio') {
+        v.addEventListener('playing', resumePreviewAudio);
+        startAudioViz(v);
+      }
     }
     bindPreviewControls();
   }
@@ -2948,8 +3137,8 @@
     });
     on('pvApply', 'click', () => { if (U.preview.path) applyWallpaper(U.preview.path, U.preview.kind === 'video' ? 'video' : 'image').catch((e) => toast(e.message, 'error')); });
     on('pvWallStop', 'click', async () => { try { const r = await rpc('wallpaper.stop'); toast(r.message || 'Vídeo encerrado', 'ok'); U.slideshow.current = null; renderContent(); } catch (e) { toast(e.message, 'error'); } });
-    on('pvOpen', 'click', () => openExternal(U.preview.path));
-    on('pvOpenExternal', 'click', () => openExternal(U.preview.path));
+    on('pvOpen', 'click', () => { if (U.preview.kind === 'audio') openWithDialog([U.preview.path], { media: true }); else openExternal(U.preview.path); });
+    on('pvOpenExternal', 'click', () => { if (U.preview.kind === 'audio') openWithDialog([U.preview.path], { media: true }); else openExternal(U.preview.path); });
     on('pvFs2', 'click', enterPreviewFs);
     on('previewFsBtn', 'click', enterPreviewFs);
     on('previewCloseFs', 'click', exitPreviewFs);
@@ -2964,6 +3153,125 @@
     if (img) img.addEventListener('dblclick', () => openExternal(p.path));
   }
   function openExternal(path) { if (path) rpc('file.open', { path }).catch((e) => toast(e.message, 'error')); }
+
+  // ------------------------------------------------------------------ ABRIR COM...
+  const MEDIA_AUDIO_EXTS = new Set(['mp3', 'aac', 'flac', 'wav', 'ogg', 'opus', 'm4a', 'wma', 'aiff', 'aif', 'alac', 'mid']);
+  const MEDIA_VIDEO_EXTS = new Set(['mp4', 'mkv', 'webm', 'avi', 'mov', 'm4v', 'flv', 'wmv', 'mpg', 'mpeg', 'm2ts', '3gp', 'ogv']);
+  function openWithIconHtml(app) {
+    const icon = app && app.icon ? String(app.icon) : '';
+    const fallback = '<span class="ow-ico-fallback">' + ic('app') + '</span>';
+    if (!icon) return '<span class="ow-ico">' + fallback + '</span>';
+    return '<span class="ow-ico">' + fallback +
+      '<img class="theme-ico" src="' + esc(themeIconUrl(icon, 48)) + '" alt="" loading="lazy" decoding="async" onerror="this.remove()"></span>';
+  }
+  async function openWithDialog(paths, opts) {
+    const list = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
+    if (!list.length) return;
+    const first = list[0];
+    const ext = String(extOf(baseName(first)) || '').toLowerCase();
+    const isAudio = MEDIA_AUDIO_EXTS.has(ext);
+    const isVideo = MEDIA_VIDEO_EXTS.has(ext);
+    const isMedia = !!(opts && opts.media) || isAudio || isVideo;
+    const labelExt = ext ? '.' + ext : 'deste tipo';
+    let data;
+    try {
+      data = await rpc('openwith.apps', { path: first });
+    } catch (e) { toast(e.message || String(e), 'error'); return; }
+    const apps = (data && data.apps) || [];
+    const mime = (data && data.mime) || '';
+    const remembered = (U.settings && U.settings.openWith && U.settings.openWith[mime]) || '';
+    const preferred = remembered || (data && data.defaultId) || '';
+    const matched = apps.filter((a) => a.matches);
+    let selected = '';
+    if (isMedia && matched.length) {
+      selected = (remembered && matched.some((a) => a.id === remembered)) ? remembered : matched[0].id;
+    } else if (preferred && apps.some((a) => a.id === preferred)) {
+      selected = preferred;
+    } else if (apps[0]) {
+      selected = apps[0].id;
+    }
+
+    const bodyHtml =
+      '<div class="ow-file"><span class="ow-file-ico">' + ic(isAudio ? 'audio' : isVideo ? 'video' : 'file') + '</span>' +
+      '<div class="ow-file-text"><div class="ow-file-name">' + esc(list.length > 1 ? list.length + ' arquivos selecionados' : baseName(first)) + '</div>' +
+      '<div class="ow-file-sub">' + esc(mime || 'tipo desconhecido') + (isMedia ? ' · escolha o player de mídia' : ' · escolha o aplicativo') + '</div></div></div>' +
+      '<input id="owSearch" class="input" placeholder="Filtrar aplicativos..." autocomplete="off">' +
+      '<div id="owList" class="ow-list" role="listbox" aria-label="Aplicativos"></div>' +
+      '<label class="ow-remember"><input type="checkbox" id="owRemember"' + (remembered && remembered === selected ? ' checked' : '') + '>' +
+      '<span>' + (isMedia ? 'Lembrar este player' : 'Lembrar esta escolha') + ' para arquivos ' + esc(labelExt) + ' (define como padrão do sistema)</span></label>';
+
+    openModal({
+      title: 'Abrir com...', icon: 'open', size: 'narrow',
+      bodyHtml,
+      footHtml: '<button type="button" class="btn ghost-btn" id="owCancel">Cancelar</button>' +
+        '<button type="button" class="btn accent-btn" id="owOpen">' + ic('open') + '<span>Abrir</span></button>',
+    });
+
+    const listEl = $('#owList'), searchEl = $('#owSearch'), rememberEl = $('#owRemember'), openBtn = $('#owOpen');
+    const syncRemember = () => {
+      if (!rememberEl || !mime) return;
+      const rem = (U.settings && U.settings.openWith && U.settings.openWith[mime]) || '';
+      rememberEl.checked = !!selected && selected === rem;
+    };
+    const renderList = () => {
+      if (!listEl) return;
+      const q = (searchEl && searchEl.value || '').trim().toLowerCase();
+      const visible = apps.filter((a) => !q || (a.name || '').toLowerCase().includes(q) || (a.comment || '').toLowerCase().includes(q));
+      const matches = visible.filter((a) => a.matches);
+      const others = visible.filter((a) => !a.matches);
+      const groups = [];
+      if (q) {
+        groups.push(['Resultados', visible]);
+      } else {
+        if (matches.length) groups.push([isMedia ? 'Players de mídia recomendados' : 'Recomendados para ' + labelExt, matches]);
+        if (others.length) groups.push([matches.length ? 'Outros aplicativos' : 'Aplicativos instalados', others]);
+      }
+      let html = '';
+      for (const [title, arr] of groups) {
+        if (!arr.length) continue;
+        html += '<div class="ow-group">' + esc(title) + '</div>';
+        for (const a of arr) {
+          const isDefault = data && data.defaultId && a.id === data.defaultId;
+          const isRem = remembered && a.id === remembered;
+          const badge = isRem ? ' <span class="ow-badge accent">lembrado</span>' : (isDefault ? ' <span class="ow-badge">padrão</span>' : '');
+          html += '<button type="button" class="ow-item' + (a.id === selected ? ' selected' : '') + '" data-ow-id="' + esc(a.id) + '" role="option" aria-selected="' + (a.id === selected) + '">' +
+            openWithIconHtml(a) +
+            '<span class="ow-item-main"><span class="ow-item-name">' + esc(a.name) + badge + '</span>' +
+            (a.comment ? '<span class="ow-item-comment">' + esc(a.comment) + '</span>' : '') + '</span>' +
+            (a.id === selected ? '<span class="ow-check">' + ic('check') + '</span>' : '') + '</button>';
+        }
+      }
+      if (!html) html = '<div class="ow-empty">' + ic('app') + '<span>' + (apps.length ? 'Nenhum aplicativo corresponde ao filtro.' : 'Nenhum aplicativo instalado encontrado nos atalhos .desktop do sistema.') + '</span></div>';
+      listEl.innerHTML = html;
+      $$('.ow-item', listEl).forEach((b) => {
+        b.onclick = () => { selected = b.dataset.owId; renderList(); syncRemember(); };
+        b.ondblclick = () => { selected = b.dataset.owId; doOpen(); };
+      });
+    };
+    const doOpen = async () => {
+      if (!selected) { toast('Escolha um aplicativo', 'info'); return; }
+      const remember = !!(rememberEl && rememberEl.checked);
+      const appObj = apps.find((a) => a.id === selected);
+      try {
+        const r = await rpc('openwith.open', { paths: list, app: selected, mime, remember });
+        if (remember && mime) {
+          const map = Object.assign({}, (U.settings && U.settings.openWith) || {});
+          map[mime] = selected;
+          if (U.settings) U.settings.openWith = map;
+          patchSettings({ openWith: { [mime]: selected } }, { silent: true }).catch(() => {});
+        }
+        closeModal();
+        toast((r && r.message) || ('Abrindo com ' + (appObj ? appObj.name : 'aplicativo')), 'ok');
+      } catch (e) { toast(e.message || String(e), 'error'); }
+    };
+    if (searchEl) searchEl.addEventListener('input', renderList);
+    const cancelBtn = $('#owCancel'); if (cancelBtn) cancelBtn.onclick = closeModal;
+    if (openBtn) openBtn.onclick = async () => {
+      openBtn.disabled = true;
+      try { await doOpen(); } finally { openBtn.disabled = false; }
+    };
+    renderList();
+  }
 
   function updatePreviewControls() {
     const p = U.preview;
@@ -3007,10 +3315,10 @@
 
   function previewTogglePlay() {
     const v = $('#previewVideo'); if (!v) return;
-    if (v.paused) { const pr = v.play(); if (pr && pr.catch) pr.catch((e) => { toast('Não foi possível reproduzir: ' + (e.message || 'formato não suportado'), 'error'); }); }
+    if (v.paused) { resumePreviewAudio(); const pr = v.play(); if (pr && pr.catch) pr.catch((e) => { toast('Não foi possível reproduzir: ' + (e.message || 'formato não suportado'), 'error'); }); }
     else v.pause();
   }
-  function previewPlay() { const v = $('#previewVideo'); if (v && v.paused) { const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); } }
+  function previewPlay() { const v = $('#previewVideo'); if (v && v.paused) { resumePreviewAudio(); const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); } }
   function previewStop() { const v = $('#previewVideo'); if (!v) return; v.pause(); try { v.currentTime = 0; } catch (_) {} U.preview.time = 0; updatePreviewControls(); }
   function previewToggleMute() {
     const v = $('#previewVideo');
@@ -3510,9 +3818,10 @@
     const isMedia = entry.category === 'image' || entry.category === 'video';
     const items = [
       { header: many ? paths.length + ' itens selecionados' : entry.name },
-      ...(many ? [] : [{ label: entry.isDir ? 'Abrir pasta' : (entry.category === 'image' || entry.category === 'video') ? 'Aplicar como wallpaper' : entry.category === 'app' ? 'Instalar aplicativo…' : 'Abrir', icon: entry.isDir ? 'folder-open' : isMedia ? 'image' : entry.category === 'app' ? 'download' : 'open', action: () => primaryAction(entry) }]),
+      ...(many ? [] : [{ label: entry.isDir ? 'Abrir pasta' : entry.category === 'app' ? 'Instalar aplicativo…' : 'Abrir', icon: entry.isDir ? 'folder-open' : entry.category === 'app' ? 'download' : 'open', action: () => primaryAction(entry) }]),
+      ...(paths.length && !(paths.length === 1 && entry.isDir) ? [{ label: 'Abrir com...', icon: 'open', action: () => openWithDialog(paths) }] : []),
+      ...(!many && isMedia ? [{ label: 'Aplicar wallpaper', icon: 'image', action: () => { applyWallpaper(entry.path, entry.category === 'video' ? 'video' : 'image').catch((err) => toast(err.message || String(err), 'error')); } }] : []),
       ...(!many && entry.category === 'audio' ? [{ label: 'Reproduzir na prévia', icon: 'play', action: () => { setPreview(entry); previewPlay(); } }] : []),
-      ...(!many && isMedia ? [{ label: 'Pré-visualizar em tela cheia', icon: 'fullscreen', action: () => { setPreview(entry); setTimeout(enterPreviewFs, 60); } }] : []),
       ...(!many && entry.category === 'video' ? [{ label: 'Extrair áudio (MP3)…', icon: 'audio', action: () => openConvertDialog('audio', entry.path) }, { label: 'Converter vídeo…', icon: 'convert', action: () => openConvertDialog('video', entry.path) }] : []),
       ...(!many && entry.category === 'audio' ? [{ label: 'Converter áudio…', icon: 'convert', action: () => openConvertDialog('audio', entry.path) }] : []),
       ...(!many && entry.category === 'app' ? [{ label: 'Instalar aplicativo…', icon: 'download', action: () => installApp(entry) }] : []),
@@ -4930,15 +5239,368 @@
   }
   function capturingIndexSafe(btn) { return Number(btn.dataset.scap); }
 
+  // ------------------------------------------------------------------ ATUALIZAÇÕES
+  const UPDATE_UP_TO_DATE = 'Seu Wallpcore Manager já está na última versão';
+  const UPDATE_INTERVALS = [1, 7, 30];
+  function updateIntervalLabel(days) { return days === 7 ? '7 dias' : days === 30 ? '30 dias' : '1 dia'; }
+  function updateIntervalLong(days) { return days === 7 ? 'a cada 7 dias' : days === 30 ? 'a cada 30 dias' : 'a cada 24 horas'; }
+  function updatePrefs() {
+    const st = U.settings || {};
+    const n = Number(st.updateIntervalDays);
+    return {
+      intervalDays: UPDATE_INTERVALS.includes(n) ? n : 1,
+      paused: !!st.updatePaused,
+      disabled: !!st.updateDisabled,
+      lastCheck: Number(st.updateLastCheck) || 0,
+    };
+  }
+  function updatePrefsLabel(p) {
+    p = p || updatePrefs();
+    if (p.disabled) return 'Não atualizar (verificações automáticas desativadas)';
+    if (p.paused) return 'Atualizações pausadas';
+    return 'Automáticas: ' + updateIntervalLong(p.intervalDays);
+  }
+  function renderUpdateButton() {
+    const btn = $('#updateBtn');
+    if (!btn) return;
+    const res = U.update && U.update.result;
+    const hasUpdate = !!(res && res.hasUpdate);
+    const checking = !!(U.update && U.update.checking);
+    btn.innerHTML = ic('download') + (hasUpdate ? '<span class="update-dot" aria-hidden="true"></span>' : '');
+    btn.classList.toggle('has-update', hasUpdate);
+    btn.classList.toggle('is-busy', checking);
+    let tip = 'Atualizações';
+    if (checking) tip = 'Verificando atualizações…';
+    else if (hasUpdate) tip = 'Nova versão disponível: ' + ((res.latestName || res.latestTag) || '') + ' — clique para opções';
+    else if (res && res.upToDate) tip = UPDATE_UP_TO_DATE;
+    else tip += ' · ' + updatePrefsLabel();
+    btn.title = tip;
+  }
+  function isUpdatesDialogOpen() { return !!document.getElementById('updDialogBody'); }
+  async function patchUpdatePrefs(patch, okMsg) {
+    const updated = await patchSettings(patch, { silent: true });
+    renderUpdateButton();
+    if (okMsg) toast(okMsg, 'info');
+    return updated;
+  }
+  async function fetchUpdateCheck(force, opts) {
+    opts = opts || {};
+    if (U.update.checking) {
+      if (opts.openDialog) openUpdatesDialog();
+      return null;
+    }
+    U.update.checking = true;
+    U.update.error = '';
+    renderUpdateButton();
+    if (opts.openDialog || isUpdatesDialogOpen()) openUpdatesDialog();
+    try {
+      const res = await rpc('update.check', { force: !!force });
+      if (res && res.skipped) return res;
+      U.update.result = res;
+      if (res && res.checkedAt && U.settings) U.settings.updateLastCheck = res.checkedAt;
+      if (opts.notify) {
+        if (res && res.hasUpdate) toast('Nova versão disponível: ' + (res.latestName || res.latestTag || ''), 'info');
+        else toast((res && res.message) || UPDATE_UP_TO_DATE, 'ok');
+      }
+      return res;
+    } catch (e) {
+      U.update.error = e.message || String(e);
+      U.update.result = null;
+      if (opts.notify && !opts.quietErrors) toast('Não foi possível verificar atualizações: ' + U.update.error, 'error');
+      return null;
+    } finally {
+      U.update.checking = false;
+      renderUpdateButton();
+      if (isUpdatesDialogOpen()) openUpdatesDialog();
+    }
+  }
+  function manualCheckUpdates() {
+    return fetchUpdateCheck(true, { notify: true, openDialog: true });
+  }
+  function autoCheckUpdates() {
+    return fetchUpdateCheck(false, { notify: true, quietErrors: true });
+  }
+  async function setUpdateInterval(days) {
+    const n = UPDATE_INTERVALS.includes(Number(days)) ? Number(days) : 1;
+    try {
+      await patchUpdatePrefs({ updateIntervalDays: n, updatePaused: false, updateDisabled: false }, 'Intervalo de atualizações: ' + updateIntervalLabel(n) + ' (' + updateIntervalLong(n) + ')');
+      if (isUpdatesDialogOpen()) openUpdatesDialog();
+      autoCheckUpdates();
+    } catch (e) { toast(e.message || String(e), 'error'); }
+  }
+  async function setUpdatePaused(paused) {
+    try {
+      const patch = { updatePaused: !!paused };
+      if (paused) patch.updateDisabled = false;
+      await patchUpdatePrefs(patch, paused ? 'Atualizações pausadas' : 'Atualizações retomadas');
+      if (isUpdatesDialogOpen()) openUpdatesDialog();
+      if (!paused) autoCheckUpdates();
+    } catch (e) { toast(e.message || String(e), 'error'); }
+  }
+  async function setUpdateDisabled(disabled) {
+    try {
+      const patch = { updateDisabled: !!disabled };
+      if (disabled) patch.updatePaused = false;
+      await patchUpdatePrefs(patch, disabled ? 'Atualizações automáticas desativadas' : 'Atualizações automáticas reativadas');
+      if (isUpdatesDialogOpen()) openUpdatesDialog();
+      if (!disabled) autoCheckUpdates();
+    } catch (e) { toast(e.message || String(e), 'error'); }
+  }
+  function updateMenuItems() {
+    const p = updatePrefs();
+    const res = U.update.result;
+    const busy = !!U.update.checking;
+    const items = [
+      { header: 'Atualizações · V' + ((U.app && U.app.version) || '1.4.0') },
+    ];
+    if (res && res.hasUpdate) items.push({ label: 'Nova versão: ' + (res.latestName || res.latestTag), icon: 'download', disabled: true });
+    else if (res && res.upToDate) items.push({ label: UPDATE_UP_TO_DATE, icon: 'check', disabled: true });
+    else if (U.update.error) items.push({ label: 'Última verificação falhou', icon: 'info', disabled: true });
+    else items.push({ label: updatePrefsLabel(p), icon: 'clock', disabled: true });
+    items.push(
+      { label: busy ? 'Verificando atualizações…' : 'Verificar atualizações agora', icon: 'refresh', disabled: busy, action: manualCheckUpdates },
+      { label: 'Baixar e atualizar depois', icon: 'download', action: startUpdateDownloadFlow },
+      { separator: true },
+      {
+        label: 'Intervalo de atualizações (' + updateIntervalLabel(p.intervalDays) + ')',
+        icon: 'clock',
+        children: UPDATE_INTERVALS.map((n) => ({
+          label: updateIntervalLabel(n),
+          icon: 'clock',
+          checked: p.intervalDays === n,
+          action: () => setUpdateInterval(n),
+        })),
+      },
+      { label: 'Pausar Atualizações', icon: 'pause', checked: p.paused, action: () => setUpdatePaused(!p.paused) },
+      { label: 'Não atualizar', icon: 'close', checked: p.disabled, action: () => setUpdateDisabled(!p.disabled) },
+    );
+    return items;
+  }
+  function openUpdatesDialog() {
+    const app = U.app || {};
+    const p = updatePrefs();
+    const res = U.update.result;
+    const checking = !!U.update.checking;
+    let statusHtml = '';
+    if (checking) {
+      statusHtml = '<div class="upd-status checking"><span class="upd-spin">' + ic('refresh') + '</span><div><strong>Verificando atualizações…</strong><div class="hint">Consultando github.com/Solmus/Wallpcore-Manager</div></div></div>';
+    } else if (U.update.error && !res) {
+      statusHtml = '<div class="upd-status error">' + ic('info') + '<div><strong>Não foi possível verificar atualizações</strong><div class="hint">' + esc(U.update.error) + '</div></div></div>';
+    } else if (!res) {
+      statusHtml = '<div class="upd-status">' + ic('info') + '<div><strong>Verificação automática: ' + esc(updatePrefsLabel(p)) + '</strong><div class="hint">Clique em "Verificar agora" para consultar a release mais recente no GitHub.</div></div></div>';
+    } else if (res.hasUpdate) {
+      const asset = res.asset;
+      statusHtml = '<div class="upd-status has-update">' + ic('download') + '<div><strong>Nova versão disponível: ' + esc(res.latestName || res.latestTag || '') + '</strong>' +
+        '<div class="hint">Versão ' + esc(res.latestVersion || '') + (res.publishedAt ? ' · publicada em ' + esc(String(res.publishedAt).slice(0, 10)) : '') +
+        (asset ? ' · pacote ' + esc(asset.name) + ' (' + humanSize(asset.size || 0) + ')' : ' · sem pacote compatível nesta release') + '</div></div></div>' +
+        (res.notes ? '<div class="upd-notes" tabindex="0">' + esc(res.notes) + '</div>' : '') +
+        (res.htmlUrl ? '<div><button type="button" class="btn small ghost-btn" id="updOpenRelease">' + ic('open') + '<span>Ver release no GitHub</span></button></div>' : '');
+    } else {
+      statusHtml = '<div class="upd-status ok">' + ic('check') + '<div><strong>' + UPDATE_UP_TO_DATE + '</strong><div class="hint">Versão instalada ' + esc(app.version || '1.4.0') + (res.latestTag ? ' · última release ' + esc(res.latestTag) : '') + '</div></div></div>';
+    }
+    const intervalOpts = UPDATE_INTERVALS.map((n) => '<option value="' + n + '"' + (p.intervalDays === n ? ' selected' : '') + '>' + updateIntervalLabel(n) + (n === 1 ? ' (a cada 24 h)' : '') + '</option>').join('');
+    const lastCheck = p.lastCheck ? 'Última verificação: ' + esc(new Date(p.lastCheck * 1000).toLocaleString('pt-BR')) : 'Ainda não verificado';
+    const bodyHtml = '<div id="updDialogBody" class="update-dialog">' +
+      '<div class="upd-current"><img src="/logo.svg" alt="" onerror="this.style.display=\'none\'"><div><strong>' + esc(app.name || 'Wallpcore Manager V1.4') + '</strong><div class="hint">Versão instalada: ' + esc(app.version || '1.4.0') + '</div></div></div>' +
+      statusHtml +
+      '<div class="upd-prefs">' +
+        '<label class="field" for="updInterval"><span>Intervalo de atualizações</span><select id="updInterval" class="input">' + intervalOpts + '</select></label>' +
+        '<label class="upd-check"><input type="checkbox" id="updPaused"' + (p.paused ? ' checked' : '') + '><span><strong>Pausar Atualizações</strong><span class="hint">Suspende temporariamente as verificações automáticas; você ainda pode verificar manualmente.</span></span></label>' +
+        '<label class="upd-check"><input type="checkbox" id="updDisabled"' + (p.disabled ? ' checked' : '') + '><span><strong>Não atualizar</strong><span class="hint">Desativa as verificações automáticas de atualizações.</span></span></label>' +
+        '<div class="hint">' + ic('clock') + ' ' + esc(updatePrefsLabel(p)) + ' · ' + lastCheck + '. O intervalo escolhido controla sozinho a verificação automática no GitHub (1 dia = a cada 24 h).</div>' +
+      '</div>' +
+    '</div>';
+    const footHtml = '<button type="button" class="btn ghost-btn" id="updDialogCheck"' + (checking ? ' disabled' : '') + '>' + ic('refresh') + '<span>' + (checking ? 'Verificando…' : 'Verificar agora') + '</span></button>' +
+      (res && res.hasUpdate && res.asset && !checking ? '<button type="button" class="btn accent-btn" id="updDialogDownload">' + ic('download') + '<span>Baixar e atualizar depois</span></button>' : '') +
+      '<button type="button" class="btn ghost-btn" id="updDialogClose">Fechar</button>';
+    openModal({ title: 'Atualizações', icon: 'download', size: 'update', bodyHtml, footHtml });
+    const iv = $('#updInterval'); if (iv) iv.onchange = () => setUpdateInterval(Number(iv.value));
+    const pu = $('#updPaused'); if (pu) pu.onchange = () => setUpdatePaused(pu.checked);
+    const di = $('#updDisabled'); if (di) di.onchange = () => setUpdateDisabled(di.checked);
+    const ck = $('#updDialogCheck'); if (ck) ck.onclick = manualCheckUpdates;
+    const dl = $('#updDialogDownload'); if (dl) dl.onclick = startUpdateDownloadFlow;
+    const cl = $('#updDialogClose'); if (cl) cl.onclick = closeModal;
+    const op = $('#updOpenRelease'); if (op) op.onclick = () => { if (res && res.htmlUrl) openExternal(res.htmlUrl); };
+  }
+  function stopDownloadPolling() {
+    if (U.timers.updateDownload) {
+      clearInterval(U.timers.updateDownload);
+      U.timers.updateDownload = null;
+    }
+  }
+  function renderDownloadDialog() {
+    if (!$('#updDlBox')) return;
+    const st = U.update.download || {};
+    const status = st.status || 'idle';
+    let pct = Math.floor(Number(st.progress) || 0);
+    if (status === 'downloaded' || status === 'installing' || status === 'installed') pct = 100;
+    pct = Math.max(0, Math.min(100, pct));
+    const fill = $('#updProgressFill');
+    if (fill) {
+      fill.style.width = pct + '%';
+      fill.classList.toggle('error', status === 'error');
+      fill.classList.toggle('done', status === 'downloaded' || status === 'installed');
+      fill.classList.toggle('installing', status === 'installing');
+    }
+    const pctEl = $('#updProgressPct'); if (pctEl) pctEl.textContent = pct + '%';
+    const total = Number(st.total) || 0;
+    const got = Number(st.downloaded) || 0;
+    const info = $('#updDownloadInfo');
+    if (info) {
+      let text = '';
+      if (status === 'downloading') text = total > 0 ? humanSize(Math.min(got, total)) + ' de ' + humanSize(total) : 'Baixando…';
+      else if (status === 'downloaded' || status === 'installing' || status === 'installed') text = (total > 0 ? humanSize(total) : '') + (st.assetName ? (total > 0 ? ' · ' : '') + st.assetName : '');
+      else if (status === 'error') text = st.assetName || '';
+      info.textContent = text;
+    }
+    const msg = $('#updDownloadMsg');
+    if (msg) {
+      msg.textContent = st.message || '';
+      msg.classList.toggle('error', status === 'error');
+      msg.classList.toggle('ok', status === 'downloaded' || status === 'installed');
+    }
+    const setHidden = (id, hidden) => { const el = $('#' + id); if (el) el.hidden = hidden; };
+    const assetName = String(st.assetName || '');
+    setHidden('updDlInstall', status !== 'downloaded' || !/\.deb$/i.test(assetName));
+    setHidden('updDlRetry', status !== 'error');
+    setHidden('updDlRestart', status !== 'installed');
+    const retryBtn = $('#updDlRetry');
+    if (retryBtn) retryBtn.textContent = U.update.retryMode === 'install' ? 'Tentar instalar novamente' : 'Tentar novamente';
+    const closeBtn = $('#updDlClose');
+    if (closeBtn) closeBtn.textContent = status === 'downloaded' ? 'Atualizar depois' : 'Fechar';
+  }
+  function openDownloadDialog(res) {
+    const st = U.update.download || {};
+    const version = String(st.version || (res && res.latestVersion) || '').replace(/^v/i, '');
+    const assetName = st.assetName || (res && res.asset && res.asset.name) || '';
+    openModal({
+      title: 'Download', icon: 'download', size: 'narrow',
+      bodyHtml: '<div class="update-download" id="updDlBox">' +
+        '<div class="upd-dl-head"><span class="upd-dl-ico">' + ic('download') + '</span><div><strong id="updDlTitle">Wallpcore Manager' + (version ? ' V' + esc(version) : '') + '</strong><div class="hint">' + esc(assetName) + '</div></div></div>' +
+        '<div class="upd-progress-row"><div class="progress-bar upd-progress-bar"><div class="progress-fill" id="updProgressFill" style="width:0%"></div></div><span class="upd-progress-pct" id="updProgressPct">0%</span></div>' +
+        '<div class="hint" id="updDownloadInfo"></div>' +
+        '<div class="upd-dl-msg" id="updDownloadMsg"></div>' +
+        '</div>',
+      footHtml: '<button type="button" class="btn ghost-btn" id="updDlClose">Fechar</button>' +
+        '<button type="button" class="btn ghost-btn" id="updDlRetry" hidden>Tentar novamente</button>' +
+        '<button type="button" class="btn accent-btn" id="updDlInstall" hidden>Instalar agora</button>' +
+        '<button type="button" class="btn accent-btn" id="updDlRestart" hidden>Reiniciar agora</button>',
+      onClose: () => { stopDownloadPolling(); },
+    });
+    const closeBtn = $('#updDlClose'); if (closeBtn) closeBtn.onclick = closeModal;
+    const installBtn = $('#updDlInstall'); if (installBtn) installBtn.onclick = installDownloadedUpdate;
+    const retryBtn = $('#updDlRetry'); if (retryBtn) retryBtn.onclick = retryUpdateDownload;
+    const restartBtn = $('#updDlRestart'); if (restartBtn) restartBtn.onclick = restartAppAfterUpdate;
+    renderDownloadDialog();
+  }
+  function startDownloadPolling() {
+    stopDownloadPolling();
+    const tick = async () => {
+      try {
+        const st = await rpc('update.status');
+        U.update.download = st;
+        if ($('#updDlBox')) renderDownloadDialog();
+        if (st.status !== 'downloading' && st.status !== 'installing') {
+          stopDownloadPolling();
+          if (st.status === 'installed') toast('Atualização instalada. Reinicie o aplicativo.', 'ok');
+          renderUpdateButton();
+        }
+      } catch (_) {}
+    };
+    tick();
+    U.timers.updateDownload = setInterval(tick, 250);
+  }
+  async function beginUpdateDownload(res) {
+    const asset = res.asset;
+    U.update.downloadSource = res;
+    U.update.retryMode = 'download';
+    U.update.download = {
+      status: 'downloading', progress: 0, downloaded: 0, total: Number(asset.size) || 0,
+      version: res.latestVersion || '', assetName: asset.name, path: '', message: 'Iniciando download…', error: '',
+    };
+    openDownloadDialog(res);
+    try {
+      const r = await rpc('update.download', {
+        url: asset.url, name: asset.name, version: res.latestVersion || '',
+        size: Number(asset.size) || 0, sha256: asset.sha256 || '',
+      });
+      if (r && r.already && r.download) {
+        U.update.download = r.download;
+        renderDownloadDialog();
+      } else {
+        if (r && r.download) U.update.download = r.download;
+        startDownloadPolling();
+      }
+    } catch (e) {
+      U.update.download = Object.assign({}, U.update.download, { status: 'error', message: e.message || String(e), error: e.message || String(e) });
+      renderDownloadDialog();
+      toast(e.message || String(e), 'error');
+    }
+  }
+  async function startUpdateDownloadFlow() {
+    let res = U.update.result;
+    if (!res || !res.hasUpdate) res = await fetchUpdateCheck(true, { notify: true });
+    if (!res || res.skipped) return;
+    if (!res.hasUpdate) {
+      if (!isUpdatesDialogOpen()) openUpdatesDialog();
+      return;
+    }
+    if (!res.asset || !res.asset.url) {
+      toast('A release mais recente não possui pacote compatível para download', 'error');
+      return;
+    }
+    let st = null;
+    try { st = await rpc('update.status'); } catch (_) {}
+    const sameAsset = st && (!st.assetName || st.assetName === res.asset.name);
+    if (st && sameAsset && ['downloading', 'downloaded', 'installing', 'installed'].includes(st.status)) {
+      U.update.download = st;
+      U.update.downloadSource = res;
+      if (st.status === 'installed') U.update.retryMode = 'install';
+      openDownloadDialog(res);
+      if (st.status === 'downloading' || st.status === 'installing') startDownloadPolling();
+      return;
+    }
+    await beginUpdateDownload(res);
+  }
+  async function installDownloadedUpdate() {
+    const st = U.update.download || {};
+    U.update.retryMode = 'install';
+    try {
+      const r = await rpc('update.install', { path: st.path || '' });
+      U.update.download = Object.assign({}, st, { status: 'installing', progress: 100, message: (r && r.message) || 'Instalando atualização (autorize no PolicyKit)…' });
+      renderDownloadDialog();
+      startDownloadPolling();
+    } catch (e) {
+      U.update.download = Object.assign({}, st, { status: 'error', message: e.message || String(e), error: e.message || String(e) });
+      renderDownloadDialog();
+      toast(e.message || String(e), 'error');
+    }
+  }
+  function retryUpdateDownload() {
+    if (U.update.retryMode === 'install' && U.update.download && U.update.download.path) {
+      installDownloadedUpdate();
+      return;
+    }
+    const res = U.update.downloadSource || U.update.result;
+    if (res && res.asset) beginUpdateDownload(res);
+    else startUpdateDownloadFlow();
+  }
+  async function restartAppAfterUpdate() {
+    try { await rpc('app.relaunch'); }
+    catch (e) { toast(e.message || String(e), 'error'); }
+  }
+
   // ------------------------------------------------------------------ AJUDA
   const README_TEXT = [
-    'Wallpcore Manager V1.3 — gerenciador de arquivos + wallpaper ao vivo',
+    'Wallpcore Manager V1.4 — gerenciador de arquivos + wallpaper ao vivo',
     '',
     '• Painel esquerdo: armazenamentos (discos, NVMe, SSD, HD, USB, SD card), locais rápidos, lixeira, rede local (pares P2P, FTP, SMB, WebDAV) e nuvem (Google Drive, OneDrive, Dropbox, Nextcloud/ownCloud e WebDAV pelo rclone embutido).',
     '• Abas: Imagens, Vídeos, Áudio, Documentos e Apps (.deb/.sh instaláveis; pacotes já instalados são ocultados).',
+    '• Barra de endereço: clique em qualquer palavra do caminho para abrir a pasta; clique na área após a última palavra para editar o endereço (Backspace apaga, Ctrl+C/Ctrl+V copia/cola, Enter abre e Esc cancela).',
     '• Painel direito: prévia com play/pause/stop/mudo/volume/velocidade/tela cheia/captura, nome do arquivo, detalhes, aplicação (monitores/áreas de trabalho), exibição automática e conversão.',
     '• Wallpaper: imagens via gsettings; vídeos via extensão GNOME (mpv em segundo plano) com aceleração por hardware ou CPU (GPU=0).',
     '• Aparência da janela: Configurações > Aparência da janela permite fundo translúcido com blur (aplicado pela extensão GNOME) e usar ícones/pastas do tema do sistema.',
+    '• Atualizações: botão de atualizar na barra superior (e menu Ajuda/Configurações). Verifica releases no GitHub, baixa o .deb com barra de progresso 0–100% e instala via PolicyKit; intervalo automático de 1, 7 ou 30 dias, Pausar Atualizações e Não atualizar.',
     '• Rede local P2P: cada instância é par e anfitriã ao mesmo tempo. A descoberta é automática (UDP 47820); o pareamento usa senha opcional e a escrita é liberada por dispositivo.',
     '• Atalhos: Alt+F (painel esquerdo), Alt+Y (painel direito), Alt+M (menu superior), F11 (tela cheia), Ctrl+F (busca), F5 (atualizar), F2 (renomear), Delete (lixeira), Shift+Delete (excluir permanente), Ctrl+C/X/V/D, Ctrl+Shift+K (janela de atalhos).',
     '',
@@ -4952,7 +5614,7 @@
       return;
     }
     if (topic === 'update') {
-      openModal({ title: 'Verificar atualização', icon: 'refresh', size: 'narrow', bodyHtml: '<p style="font-size:.95rem;line-height:1.5">Você está usando o <strong>' + esc(app.name || 'Wallpcore Manager V1.3') + '</strong> versão <strong>' + esc(app.version || '1.3.0') + '</strong> (motor Rust + Tauri/WebKitGTK).</p><p class="hint">A verificação automática de novas versões pela internet ainda não está integrada. Atualizações são feitas reinstalando o pacote .deb mais recente — suas preferências em ~/.config/wallpcore são preservadas.</p>', footHtml: '<button type="button" class="btn accent-btn" onclick="document.getElementById(\'modalCloseBtn\').click()">Fechar</button>' });
+      openUpdatesDialog();
       return;
     }
     if (topic === 'contribute') {
@@ -4963,7 +5625,7 @@
       const keys = Object.keys(caps);
       openModal({
         title: 'Sobre o Wallpcore', icon: 'logo', size: 'wide',
-        bodyHtml: '<div style="display:flex;gap:.8rem;align-items:center"><img src="/logo.svg" alt="" style="width:4rem;height:4rem;border-radius:10px"><div><div style="font-size:1.1rem;font-weight:700">' + esc(app.name || 'Wallpcore Manager V1.3') + '</div><div class="hint">Versão ' + esc(app.version || '1.3.0') + ' · ' + esc(app.id || 'com.wallpcore.manager') + ' · motor Rust (wpcore-core) + Tauri v2/WebKitGTK</div></div></div>' +
+        bodyHtml: '<div style="display:flex;gap:.8rem;align-items:center"><img src="/logo.svg" alt="" style="width:4rem;height:4rem;border-radius:10px"><div><div style="font-size:1.1rem;font-weight:700">' + esc(app.name || 'Wallpcore Manager V1.4') + '</div><div class="hint">Versão ' + esc(app.version || '1.4.0') + ' · ' + esc(app.id || 'com.wallpcore.manager') + ' · motor Rust (wpcore-core) + Tauri v2/WebKitGTK</div></div></div>' +
           '<div class="kv"><span class="k">Pasta de configuração</span><span class="v">' + esc(app.configDir || '') + '</span><span class="k">Pasta de dados</span><span class="v">' + esc(app.dataDir || '') + '</span><span class="k">Cache</span><span class="v">' + esc(app.cacheDir || '') + '</span><span class="k">Pasta pessoal</span><span class="v">' + esc(app.home || '') + '</span></div>' +
           '<div><div class="hint" style="margin-bottom:.3rem">Recursos detectados no sistema</div><div class="chips-row">' + keys.map((k) => '<span class="chip' + '" style="display:inline-flex;align-items:center;gap:.25rem;padding:.2rem .5rem;border:1px solid var(--border-color);border-radius:99px;font-size:.76rem">' + ic(caps[k] ? 'check' : 'close') + esc(k) + '</span>').join('') + '</div></div>' +
           '<div class="hint">Inspirado no visual do Livecore Studio (Modelo Inspiração). Mantenedor: Flavio Tiago Solai &lt;solai_music@hotmail.com&gt;.</div>',
@@ -5346,6 +6008,7 @@
     renderFolderStrip();
     renderStatus();
     renderRight();
+    renderUpdateButton();
   }
 
   function renderStaticButtons() {
@@ -5356,8 +6019,10 @@
     set('searchIcon', 'search'); set('zoomOutBtn', 'zoom-out'); set('zoomInBtn', 'zoom-in');
     set('collapseLeftBtn', 'chevron-left'); set('collapseRightBtn', 'chevron-right');
     set('accentBtn', 'palette'); set('bgColorBtn', 'brush-window'); set('gearBtn', 'settings');
+    set('updateBtn', 'download');
     set('modalCloseBtn', 'close');
     updateTabsActions();
+    renderUpdateButton();
   }
 
   // ------------------------------------------------------------------ ATALHOS DE TECLADO
@@ -5417,7 +6082,7 @@
       case 'cut': if (!U.selection.size) return false; clipboardAction('cut'); return true;
       case 'paste': pasteAction(); return true;
       case 'duplicate': if (!U.selection.size) return false; duplicateSelection(); return true;
-      case 'apply': { const e = currentSelectedEntry(); if (e) primaryAction(e); return true; }
+      case 'apply': { const e = currentSelectedEntry(); if (e && !e.isDir && (e.category === 'image' || e.category === 'video')) applyWallpaper(e.path, e.category === 'video' ? 'video' : 'image').catch((err) => toast(err.message || String(err), 'error')); else if (e) primaryAction(e); return true; }
       case 'shortcuts-window': openShortcutsWindow(); return true;
       case 'toggle-details': toggleDetailsSection(); return true;
       case 'rename': if (U.selection.size !== 1) return false; renameSelection(); return true;
@@ -5468,6 +6133,9 @@
   }
   function onGlobalKeyDown(ev) {
     if (handleShortcutCapture(ev)) return;
+    if (ev.key === 'Escape' && ev.target && ev.target.id === 'addrInput') {
+      ev.preventDefault(); ev.stopPropagation(); stopAddrEdit(); return;
+    }
     // Alt+F4: fecha a prévia em tela cheia antes de deixar o sistema fechar a janela
     if (ev.altKey && ev.key === 'F4') {
       if (U.preview.fs) { ev.preventDefault(); exitPreviewFs(); }
@@ -5637,21 +6305,57 @@
     click('downBtn', goDown);
     click('homeBtn', navigateHome);
     click('copyAddrBtn', () => { const addr = (U.view === 'files' || U.view === 'category') ? (U.dir || '') : ''; if (addr) return copyText(addr); toast('Nenhum diretório para copiar nesta tela', 'info'); });
-    const addrTailBtn = $('#addrTail');
-    if (addrTailBtn) {
-      addrTailBtn.addEventListener('click', (e) => {
-        e.preventDefault(); e.stopPropagation();
-        const addr = addrTailBtn.dataset.addr || ((U.view === 'files' || U.view === 'category') ? (U.dir || '') : '');
-        if (addr) copyText(addr); else toast('Nenhum diretório para copiar nesta tela', 'info');
+    const addrAreaEl = $('#addrArea');
+    const addrInputEl = $('#addrInput');
+    const addrContextItems = () => [
+      { label: 'Copiar caminho', icon: 'copy', action: () => copyText(U.dir || '') },
+      { label: 'Abrir no gerenciador do sistema', icon: 'open', action: () => openExternal(U.dir || '') },
+      { label: 'Atualizar', icon: 'refresh', action: () => reloadCurrent(true) },
+    ];
+    if (addrAreaEl) {
+      addrAreaEl.addEventListener('click', (e) => {
+        if (addrEdit.active) return;
+        if (e.target.closest('#crumbFilterChip')) return;
+        const crumb = e.target.closest('[data-crumb]');
+        if (crumb) {
+          const path = crumb.dataset.crumb;
+          if (path) Promise.resolve(openFilesViewTo(path)).catch((err) => toast(err.message || String(err), 'error'));
+          return;
+        }
+        if (!addrCanEdit()) return;
+        e.preventDefault();
+        startAddrEdit();
       });
-      addrTailBtn.addEventListener('contextmenu', (e) => {
-        e.preventDefault(); e.stopPropagation();
-        showContext(e.clientX, e.clientY, [
-          { label: 'Copiar caminho', icon: 'copy', action: () => copyText(U.dir || '') },
-          { label: 'Abrir no gerenciador do sistema', icon: 'open', action: () => openExternal(U.dir || '') },
-          { label: 'Atualizar', icon: 'refresh', action: () => reloadCurrent(true) },
-        ]);
+      addrAreaEl.addEventListener('contextmenu', (e) => {
+        if (addrEdit.active) return;
+        const crumb = e.target.closest('[data-crumb]');
+        const tailOrArea = e.target.closest('#addrTail') || e.target === addrAreaEl;
+        if (!crumb && !tailOrArea) return;
+        e.preventDefault();
+        if (crumb) {
+          showContext(e.clientX, e.clientY, addrContextItems().concat([
+            { separator: true },
+            { label: 'Personalizar ícone/rótulo desta pasta…', icon: 'edit', action: () => openCustomizeDialog({ key: 'folder.' + (U.dir || ''), label: baseName(U.dir || ''), icon: 'folder', kind: 'folder' }) },
+          ]));
+        } else {
+          showContext(e.clientX, e.clientY, addrContextItems());
+        }
       });
+    }
+    if (addrInputEl) {
+      let composingAddr = false;
+      addrInputEl.addEventListener('compositionstart', () => { composingAddr = true; });
+      addrInputEl.addEventListener('compositionend', () => { composingAddr = false; });
+      addrInputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !composingAddr) {
+          e.preventDefault(); e.stopPropagation();
+          submitAddrEdit();
+        } else if (e.key === 'Escape') {
+          e.preventDefault(); e.stopPropagation();
+          stopAddrEdit();
+        }
+      });
+      addrInputEl.addEventListener('blur', () => { if (addrEdit.active) stopAddrEdit(); });
     }
     click('newFolderBtn', newFolderDialog);
     click('refreshBtn', async () => { await loadLeftData(); await reloadCurrent(true); });
@@ -5659,25 +6363,6 @@
     click('pasteBtn', pasteAction);
     click('copyBtn', () => clipboardAction('copy'));
     setupPanelResizers();
-    const bc = $('#breadcrumb');
-    if (bc) {
-      bc.addEventListener('click', (e) => {
-        const crumb = e.target.closest('[data-crumb]');
-        if (!crumb) return;
-        const path = crumb.dataset.crumb;
-        if (path) { openFilesViewTo(path); }
-      });
-      bc.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        showContext(e.clientX, e.clientY, [
-          { label: 'Copiar caminho', icon: 'copy', action: () => copyText(U.dir || '') },
-          { label: 'Abrir no gerenciador do sistema', icon: 'open', action: () => openExternal(U.dir || '') },
-          { label: 'Atualizar', icon: 'refresh', action: () => reloadCurrent(true) },
-          { separator: true },
-          { label: 'Personalizar ícone/rótulo desta pasta…', icon: 'edit', action: () => openCustomizeDialog({ key: 'folder.' + (U.dir || ''), label: baseName(U.dir || ''), icon: 'folder', kind: 'folder' }) },
-        ]);
-      });
-    }
 
     bindTabsEvents();
     bindContentEvents();
@@ -5749,6 +6434,8 @@
     if (U.timers.pause) clearInterval(U.timers.pause);
     U.timers.pause = setInterval(() => { if (!document.hidden) checkPauseState(); }, 20000);
     if (U.timers.jobs) { clearInterval(U.timers.jobs); U.timers.jobs = null; }
+    if (U.timers.update) clearInterval(U.timers.update);
+    U.timers.update = setInterval(() => { if (!document.hidden) autoCheckUpdates(); }, 30 * 60 * 1000);
     loadJobs().then(() => { if (jobsRunning()) startJobsPolling(); }).catch(() => {});
   }
 
@@ -5786,6 +6473,8 @@
     updateBreadcrumbSelection = () => {};
     startTimers();
     resumeSlideshow().catch(() => {});
+    // verificação automática de atualizações (respeita o intervalo/pausa/não atualizar)
+    setTimeout(() => { autoCheckUpdates().catch(() => {}); }, 1200);
     // primeira verificação de pausa após alguns segundos
     setTimeout(() => { checkPauseState(); }, 4000);
     // revalida o diretório quando a janela volta ao foco e atualiza dispositivos

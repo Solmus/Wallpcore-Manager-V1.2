@@ -1,4 +1,4 @@
-/* Wallpcore Manager V1.3 — ícones minimalistas (traço 1.85, estilo Livecore).
+/* Wallpcore Manager V1.4 — ícones minimalistas (traço 1.85, estilo Livecore).
    Uso: Icons.svg('folder') -> string SVG; Icons.pick list for the icon picker. */
 (function () {
   'use strict';

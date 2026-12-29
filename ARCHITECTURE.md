@@ -1,4 +1,4 @@
-# Arquitetura — Wallpcore Manager V1.3
+# Arquitetura — Wallpcore Manager V1.4
 
 ## Visão geral
 
@@ -46,19 +46,25 @@ Motor sem dependência de UI:
 | `apps.rs` | Varredura de pacotes `.deb`/`.sh` instaláveis, detecção de já instalados, instalação |
 | `monitors.rs` | Monitores (via GDK/DRM/sysfs) e workspaces GNOME |
 | `net.rs` | Identidade do peer, descoberta UDP broadcast, pareamento (código/senha), cliente HTTP para peers, registro de peers, cálculo SHA-256, transferências |
+| `update.rs` | Atualizações via GitHub Releases (`Solmus/Wallpcore-Manager`): consulta `/releases/latest` com `curl`/`wget`, compara versões semânticas com `APP_VERSION`, seleciona o asset `.deb` (ou AppImage), extrai o SHA-256 do `digest` e baixa o arquivo com callback de progresso, retry e verificação de tamanho/SHA-256 |
 | `util.rs` | Helpers (which, cache/config dirs, tamanho humano, mtime, sanitização de nomes) |
 
 ### `wpcore-manager`
 - `main.rs`: inicialização (bridge + descoberta + extensão GNOME + sincronização do
   `manager.json` de aparência da janela + janela Tauri transparente ou
   `--bridge-only`/`--headless`), CLI (`--port`, `--token`).
-- `state.rs`: `AppState` compartilhado (token, porta, settings, jobs, peers, discovery).
+- `state.rs`: `AppState` compartilhado (token, porta, settings, jobs, peers, discovery,
+  `updater` com o progresso do download/instalação da atualização).
 - `server.rs`: rotas axum (estáticos, thumbnails, `/theme-icon`, streaming de arquivo, P2P).
 - `rpc.rs`: dispatcher JSON-RPC-like com ~70 métodos (`app.info`, `settings.get/patch`,
   `dir.*`, `file.*`, `trash.*`, `storages.list`, `places.list`, `storage.mount`, `network.*`, `wallpaper.*`,
   `preview.probe`, `preview.capture`, `convert.*`, `archive.*`, `apps.*`, `jobs.*`,
   `shortcuts.save`, `template.export/import`, `backup.*`, `monitors.list`,
   `workspaces.list`, `env.detect`, `gnome.detect`, `battery.status`, `system.launch`, …).
+  Atualizações: `update.check` (força ou respeita `updateIntervalDays`/`updatePaused`/
+  `updateDisabled`/`updateLastCheck`), `update.status`, `update.download` (baixa para
+  `~/.cache/wpcore-manager/updates/` e atualiza o progresso 0–100%) e `update.install`
+  (`pkexec apt-get install -y` ou `pkexec dpkg -i`); `app.relaunch` reinicia o app.
   `settings.patch`/`settings.reset` sincronizam o blur da janela quando os campos visuais mudam.
 
 ## Interface (`crates/wpcore-manager/ui`)
@@ -67,11 +73,14 @@ Motor sem dependência de UI:
   direito, barra de status, modais, menu de contexto).
 - `styles.css` — tokens de tema (incluindo `--head-h` para alinhar as divisórias das abas aos
   painéis, e `--win-alpha`/variáveis `rgba` para a janela translúcida), layout, componentes,
-  estilos V1.3 (prévia/tela cheia), `content-visibility` nos cartões.
+  estilos V1.4 (prévia/tela cheia), `content-visibility` nos cartões.
 - `icons.js` — 108 ícones SVG minimalistas (stroke 1.85) + helper `ic(name)`, usados como
   fallback; nomes personalizáveis por configuração (`iconOverrides` / `labelOverrides`).
 - `app.js` — IIFE único em JS puro (sem build/npm), estado `U` e renderização imperativa.
-  Inclui: menus/dropdowns, painel esquerdo, abas/grade/lista, prévia de mídia, conversão,
+  Inclui: menus/dropdowns, painel esquerdo, abas/grade/lista, barra de endereço com
+  breadcrumb clicável e edição inline (clique após o último segmento ativa o campo;
+  Backspace/Ctrl+C/Ctrl+V nativos; Enter valida via `dir.list` e navega; Esc/blur cancela),
+  prévia de mídia, conversão,
   contexto, rede, tutoriais passo a passo de FTP/SMB/WebDAV/par, diálogos (incluindo
   *Aparência da janela*: transparência/opacidade/blur/raio/ícones do sistema), atalhos,
   renderização de ícones do tema GNOME (`/theme-icon` com fallback SVG), polling automático
@@ -151,12 +160,12 @@ A UI é servida pelo bridge e também embutida no binário; não há bundler.
 
 - `packaging/build-deb.sh` compila release, monta a árvore Debian em diretório temporário
   (incluindo o rclone embutido em `/opt/wallpcore-manager/rclone` e o respectivo copyright),
-  gera `dist/wallpcore-manager_1.3.0_amd64.deb`, assina com GPG (`.asc`), exporta a chave
+  gera `dist/wallpcore-manager_1.4.0_amd64.deb`, assina com GPG (`.asc`), exporta a chave
   pública para `keys/` e gera `dist/SHA256SUMS` + `.asc`. O `.deb` usa as bibliotecas
   compartilhadas do sistema declaradas em `Depends` (não empacota `.so`) e seus scripts
   `postinst`/`postrm` apenas atualizam caches de menu/ícones — nunca removem/alteram
   bibliotecas do sistema nem interferem na conta/shell do usuário.
-- `packaging/build-appimage.sh` gera `dist/wallpcore-manager_1.3.0_x86_64.AppImage`
+- `packaging/build-appimage.sh` gera `dist/wallpcore-manager_1.4.0_x86_64.AppImage`
   autocontido (binário, rclone, WebKitGTK/processos auxiliares, glycin, GIO, gdk-pixbuf,
   GStreamer, GTK 3, schemas GSettings e bibliotecas de usuário), deixando de fora apenas
   glibc, libstdc++/libgcc_s e drivers de vídeo do sistema. O `AppRun` define o ambiente

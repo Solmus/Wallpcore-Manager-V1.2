@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gera o AppImage portável do Wallpcore Manager V1.3.
+# Gera o AppImage portável do Wallpcore Manager V1.4.
 #
 # O AppImage é AUTOCONTIDO: empacota o binário, o rclone embutido e todas as
 # bibliotecas/recursos de runtime (GTK/WebKitGTK/GStreamer/GIO/gdk-pixbuf/GLib)
@@ -19,7 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 APP="wallpcore-manager"
-VERSION="1.3.0"
+VERSION="1.4.0"
 ARCH="x86_64"
 MULTIARCH="x86_64-linux-gnu"
 PKG_NAME="wallpcore-manager"
@@ -141,8 +141,8 @@ ln -s "${APP}.png" "${APPDIR}/.DirIcon"
 cat > "${APPDIR}/${APP}.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Wallpcore Manager V1.3
-Name[pt_BR]=Wallpcore Manager V1.3
+Name=Wallpcore Manager V1.4
+Name[pt_BR]=Wallpcore Manager V1.4
 GenericName=Gerenciador de arquivos e wallpapers
 Comment=Gerenciador de arquivos com wallpapers de imagem e vídeo (GNOME/mpv)
 Exec=${APP} %U
@@ -162,10 +162,10 @@ cat > "${APPDIR}/usr/share/metainfo/com.wallpcore.manager.appdata.xml" <<EOF
   <id>com.wallpcore.manager</id>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
-  <name>Wallpcore Manager V1.3</name>
+  <name>Wallpcore Manager V1.4</name>
   <summary>Gerenciador de arquivos e wallpapers para Linux</summary>
   <description>
-    <p>Wallpcore Manager V1.3 reúne um gerenciador de arquivos completo (lixeira, abas por
+    <p>Wallpcore Manager V1.4 reúne um gerenciador de arquivos completo (lixeira, abas por
     categoria, miniaturas, busca, rede local P2P, nuvem) e recursos de papel de parede
     (imagem e vídeo no GNOME Shell via extensão D-Bus + mpv).</p>
   </description>
@@ -406,7 +406,7 @@ fi
 # ---------------------------------------------------------------------------
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/bin/sh
-# AppRun — Wallpcore Manager V1.3 (AppImage portável e autocontido)
+# AppRun — Wallpcore Manager V1.4 (AppImage portável e autocontido)
 # Usa as bibliotecas empacotadas em usr/lib/x86_64-linux-gnu; deixa glibc,
 # libstdc++ e drivers de vídeo virem do sistema. Não modifica o sistema.
 set -eu

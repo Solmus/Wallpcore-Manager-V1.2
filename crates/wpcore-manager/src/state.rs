@@ -20,6 +20,37 @@ pub struct Job {
     pub started_at: u64,
 }
 
+/// Estado do download/instalação da atualização (consultado pela UI).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdaterState {
+    pub status: String, // idle | downloading | downloaded | installing | installed | error
+    pub progress: f64,  // 0..=100
+    pub downloaded: u64,
+    pub total: u64,
+    pub version: String,
+    pub asset_name: String,
+    pub path: String,
+    pub message: String,
+    pub error: String,
+}
+
+impl Default for UpdaterState {
+    fn default() -> Self {
+        Self {
+            status: "idle".into(),
+            progress: 0.0,
+            downloaded: 0,
+            total: 0,
+            version: String::new(),
+            asset_name: String::new(),
+            path: String::new(),
+            message: String::new(),
+            error: String::new(),
+        }
+    }
+}
+
 pub struct AppState {
     pub token: String,
     pub port: u16,
@@ -31,6 +62,8 @@ pub struct AppState {
     pub peer_passwords: Mutex<HashMap<String, String>>,
     /// Resultado da instalação/ativação da extensão de vídeo no boot do app.
     pub support_info: Mutex<Value>,
+    /// Download/instalação da atualização em andamento.
+    pub updater: Mutex<UpdaterState>,
 }
 
 impl AppState {
@@ -45,6 +78,7 @@ impl AppState {
             manual_peers: Mutex::new(Vec::new()),
             peer_passwords: Mutex::new(HashMap::new()),
             support_info: Mutex::new(Value::Null),
+            updater: Mutex::new(UpdaterState::default()),
         }
     }
 

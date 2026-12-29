@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Wallpcore Manager V1.3</title>
+  <title>Wallpcore Manager V1.4</title>
   <link rel="icon" type="image/svg+xml" href="/logo.svg">
   <link rel="stylesheet" href="/styles.css">
   <script src="/icons.js"></script>
@@ -12,12 +12,15 @@
   <div id="app" class="app-shell">
     <header class="menubar" id="menubar" role="menubar" aria-label="Menu principal">
       <div class="menubar-left">
-        <div class="brand-badge" id="brandBtn" title="Wallpcore Manager V1.3">
+        <div class="brand-badge" id="brandBtn" title="Wallpcore Manager V1.4">
           <img src="/logo.svg" alt="Wallpcore" class="brand-logo" draggable="false" onerror="this.onerror=null;this.src='/logo.png'">
         </div>
         <nav class="menu-items" id="menuItems" aria-label="Opções do aplicativo"></nav>
       </div>
       <div class="menubar-right" id="menubarRight">
+        <div class="menu-group">
+          <button type="button" class="icon-btn" id="updateBtn" title="Atualizações" aria-haspopup="menu"></button>
+        </div>
         <div class="menu-group">
           <button type="button" class="icon-btn" id="themeBtn" title="Alternar tema claro/escuro"></button>
         </div>
@@ -66,7 +69,8 @@
           </div>
           <div class="addr-area" id="addrArea">
             <div class="breadcrumb" id="breadcrumb"></div>
-            <button type="button" class="addr-tail" id="addrTail" title="Clique para copiar o caminho completo"></button>
+            <button type="button" class="addr-tail" id="addrTail" title="Clique para editar o endereço"></button>
+            <input type="text" class="addr-input" id="addrInput" placeholder="/caminho/da/pasta" autocomplete="off" spellcheck="false" aria-label="Endereço do diretório">
           </div>
           <div class="nav-actions-right" id="tabsActions">
             <div class="search-wrap" title="Pesquisar arquivos (Ctrl+F)">

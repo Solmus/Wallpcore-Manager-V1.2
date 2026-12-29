@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gera o pacote .deb do Wallpcore Manager V1.3, assina com GPG e cria SHA256SUMS.
+# Gera o pacote .deb do Wallpcore Manager V1.4, assina com GPG e cria SHA256SUMS.
 #
 # Uso: packaging/build-deb.sh [--skip-build]
 # Requer: cargo (com ~/.local/bin/livecore-build-env), dpkg-deb, readelf, gpg.
@@ -14,7 +14,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 APP="wallpcore-manager"
-VERSION="1.3.0"
+VERSION="1.4.0"
 ARCH="amd64"
 PKG_NAME="wallpcore-manager"
 MAINTAINER="Flavio Tiago Solai <solai_music@hotmail.com>"
@@ -113,7 +113,7 @@ LIB_DEPENDS="$(needed_depends "${BIN}")"
 # Bibliotecas compartilhadas vêm sempre do sistema (Depends acima), nunca do .deb.
 # Ferramentas de runtime usadas pelo app: fusermount3 (FUSE), gio/gsettings
 # (libglib2.0-bin), lsblk (util-linux) e xdg-open (xdg-utils).
-DEPENDS="${LIB_DEPENDS}, libsecret-1-0, fuse3, libglib2.0-bin, util-linux, xdg-utils"
+DEPENDS="${LIB_DEPENDS}, libsecret-1-0, fuse3, libglib2.0-bin, util-linux, xdg-utils, curl"
 
 BUILD="$(mktemp -d "${TMPDIR:-/tmp}/wallpcore-deb.XXXXXX")"
 trap 'rm -rf "${BUILD}"' EXIT
@@ -132,6 +132,8 @@ for size in 16 24 32 48 64 128 256 512; do
   mkdir -p "${PKG}/usr/share/icons/hicolor/${size}x${size}/apps"
   cp -f "${ICON}" "${PKG}/usr/share/icons/hicolor/${size}x${size}/apps/${APP}.png"
 done
+mkdir -p "${PKG}/usr/share/icons/hicolor/scalable/apps"
+cp -f "${ROOT}/crates/wpcore-manager/ui/logo.svg" "${PKG}/usr/share/icons/hicolor/scalable/apps/${APP}.svg"
 cp -f "${ICON}" "${PKG}/usr/share/pixmaps/${APP}.png"
 
 install -m 0755 "${BIN}" "${PKG}/opt/wallpcore-manager/${APP}"
@@ -149,8 +151,8 @@ install -m 0755 "${ROOT}/packaging/setup-ftps-dynamic.sh" \
 cat > "${PKG}/usr/share/applications/${APP}.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Wallpcore Manager V1.3
-Name[pt_BR]=Wallpcore Manager V1.3
+Name=Wallpcore Manager V1.4
+Name[pt_BR]=Wallpcore Manager V1.4
 GenericName=Gerenciador de arquivos e wallpapers
 Comment=Gerenciador de arquivos com wallpapers de imagem e vídeo (GNOME/mpv)
 Exec=/opt/wallpcore-manager/${APP} %U
@@ -169,10 +171,10 @@ cat > "${PKG}/usr/share/metainfo/com.wallpcore.manager.metainfo.xml" <<EOF
   <id>com.wallpcore.manager</id>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
-  <name>Wallpcore Manager V1.3</name>
+  <name>Wallpcore Manager V1.4</name>
   <summary>Gerenciador de arquivos e wallpapers para Linux</summary>
   <description>
-    <p>Wallpcore Manager V1.3 reúne um gerenciador de arquivos completo (lixeira, abas por
+    <p>Wallpcore Manager V1.4 reúne um gerenciador de arquivos completo (lixeira, abas por
     categoria, miniaturas, busca, rede local P2P, nuvem) e recursos de papel de parede
     (imagem e vídeo no GNOME Shell via extensão D-Bus + mpv).</p>
     <p>Interface com painéis retráteis, prévia de mídia com tela cheia, conversão rápida
@@ -181,8 +183,8 @@ cat > "${PKG}/usr/share/metainfo/com.wallpcore.manager.metainfo.xml" <<EOF
   <launchable type="desktop-id">${APP}.desktop</launchable>
   <provides><binary>${APP}</binary></provides>
   <releases>
-    <release version="${VERSION}" date="2026-12-26">
-      <description><p>Empacotamento V1.3: o .deb usa as bibliotecas compartilhadas do sistema declaradas em Depends (sem embutir .so) e scripts de manutenção que não alteram bibliotecas nem o shell do usuário; inclui também AppImage portável e autocontido. Mantém a sincronização real de contas em nuvem com rclone embutido, a interface V1.3 e a extensão GNOME v9.</p></description>
+    <release version="${VERSION}" date="2026-12-29">
+      <description><p>Wallpcore Manager V1.4: barra de endereço editável com breadcrumb clicável, menu de contexto de imagens/vídeos com Abrir / Abrir com... / Aplicar wallpaper, duplo clique abrindo no aplicativo padrão, dica de Enter para aplicar wallpaper, remoção da pré-visualização em tela cheia no menu de contexto e atualizações integradas pelo GitHub Releases (verificação automática em intervalo de 1, 7 ou 30 dias, download com barra de progresso 0–100%, instalação via PolicyKit, pausar e não atualizar). O .deb usa as bibliotecas compartilhadas do sistema declaradas em Depends (sem embutir .so) e scripts de manutenção que não alteram bibliotecas nem o shell do usuário; mantém a sincronização real de contas em nuvem com rclone embutido e a extensão GNOME v9.</p></description>
     </release>
   </releases>
   <content_rating type="oars-1.11"/>
@@ -193,7 +195,7 @@ cat > "${PKG}/usr/share/doc/${PKG_NAME}/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Wallpcore Manager
 Upstream-Contact: ${MAINTAINER}
-Source: https://github.com/Solmus/Wallpcore-Manager-V1.2
+Source: https://github.com/Solmus/Wallpcore-Manager
 
 Files: *
 Copyright: 2026 ${MAINTAINER}
@@ -229,8 +231,8 @@ Depends: ${DEPENDS}
 Recommends: mpv | mplayer, ffmpeg, zip, unzip, p7zip-full, util-linux, gnome-shell-extension-prefs, xdg-utils
 Suggests: rar, gnome-shell
 Maintainer: ${MAINTAINER}
-Homepage: https://github.com/Solmus/Wallpcore-Manager-V1.2
-Description: Wallpcore Manager V1.3 — gerenciador de arquivos e wallpapers
+Homepage: https://github.com/Solmus/Wallpcore-Manager
+Description: Wallpcore Manager V1.4 — gerenciador de arquivos e wallpapers
  Gerenciador de arquivos moderno com wallpapers de imagem e vídeo no GNOME
  (extensão wpcore-video@wpcore + mpv), lixeira gerenciável, abas por categoria,
  miniaturas, prévia com tela cheia, conversão de áudio/vídeo (ffmpeg),
@@ -243,7 +245,7 @@ EOF
 # no shell do usuário.
 cat > "${PKG}/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
-# Wallpcore Manager V1.3 — postinst (apenas caches XDG do pacote).
+# Wallpcore Manager V1.4 — postinst (apenas caches XDG do pacote).
 set -e
 if [ "$1" = "configure" ]; then
   update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
@@ -253,7 +255,7 @@ exit 0
 EOF
 cat > "${PKG}/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
-# Wallpcore Manager V1.3 — postrm (apenas caches XDG do pacote).
+# Wallpcore Manager V1.4 — postrm (apenas caches XDG do pacote).
 set -e
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
   update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
@@ -294,7 +296,7 @@ gpg --batch --yes --local-user "${KEY_ID}" --armor --detach-sign --output "${DIS
 info "Exportando chave pública..."
 gpg --batch --yes --armor --export "${KEY_FPR}" > "${KEYS}/wallpcore-signing-key.asc"
 cat > "${KEYS}/SIGNING-KEY.txt" <<EOF
-Wallpcore Manager V1.3 — chave de assinatura
+Wallpcore Manager V1.4 — chave de assinatura
 Titular : ${MAINTAINER}
 Key ID  : ${KEY_ID}
 Fingerprint: ${KEY_FPR}

@@ -177,6 +177,8 @@ pub struct Settings {
     pub left_items: Vec<SideItem>,
     pub icon_overrides: std::collections::HashMap<String, String>,
     pub label_overrides: std::collections::HashMap<String, String>,
+    /// Aplicativo escolhido em "Abrir com..." por tipo MIME (ex.: `audio/mpeg` -> `vlc.desktop`).
+    pub open_with: std::collections::HashMap<String, String>,
     pub shortcuts: Vec<Shortcut>,
     pub peer: PeerSettings,
     pub peer_root: String,
@@ -186,6 +188,17 @@ pub struct Settings {
     pub convert_bitrate: u32,
     pub convert_mode: String, // vbr | cbr
     pub convert_resolution: String,
+
+    /// Atualizações automáticas: intervalo em dias (1, 7 ou 30). O intervalo
+    /// controla sozinho a verificação periódica; não há um botão separado de
+    /// "atualizar automaticamente".
+    pub update_interval_days: u32,
+    /// Pausa temporária das verificações automáticas.
+    pub update_paused: bool,
+    /// Desativa as verificações automáticas ("Não atualizar").
+    pub update_disabled: bool,
+    /// Última verificação bem-sucedida (epoch em segundos).
+    pub update_last_check: u64,
 }
 
 impl Default for Settings {
@@ -243,6 +256,7 @@ impl Default for Settings {
             left_items: Vec::new(),
             icon_overrides: Default::default(),
             label_overrides: Default::default(),
+            open_with: Default::default(),
             shortcuts: default_shortcuts(),
             peer: PeerSettings::default(),
             peer_root: home.to_string_lossy().to_string(),
@@ -252,6 +266,10 @@ impl Default for Settings {
             convert_bitrate: 6000,
             convert_mode: "vbr".into(),
             convert_resolution: "original".into(),
+            update_interval_days: 1,
+            update_paused: false,
+            update_disabled: false,
+            update_last_check: 0,
         }
     }
 }
@@ -312,6 +330,9 @@ pub fn load() -> Settings {
     }
     if settings.shortcuts.is_empty() {
         settings.shortcuts = default_shortcuts();
+    }
+    if !matches!(settings.update_interval_days, 1 | 7 | 30) {
+        settings.update_interval_days = 1;
     }
     settings
 }
